@@ -364,8 +364,7 @@ rootunique:
   key2: "value"
   key2: "foo"
 `,
-			expectedError: ptr(`yaml: unmarshal errors:
-  line 3: mapping key "hello" already defined at line 2`),
+			expectedError: ptr(`yaml: construct errors: line 3: mapping key "hello" already defined at line 2`),
 		},
 		{
 			name: "recursive aliases",
@@ -397,22 +396,22 @@ i: &i [*h,*h,*h,*h,*h,*h,*h,*h,*h,*h]
 		{
 			name:          "invalid int tag in second document value",
 			input:         "a: 1\n---\nb: !!int notanint\n",
-			expectedError: ptr("Error unmarshaling input YAML: Error decoding YAML value: yaml: cannot decode !!str `notanint` as a !!int"),
+			expectedError: ptr("Error unmarshaling input YAML: Error decoding YAML value: go-yaml load error in resolver at <unknown position>: cannot construct !!str `notanint` as a !!int"),
 		},
 		{
 			name:          "invalid int tag in second document key",
 			input:         "a: 1\n---\n!!int badkey: value\n",
-			expectedError: ptr("Error unmarshaling input YAML: Error decoding YAML key: yaml: cannot decode !!str `badkey` as a !!int"),
+			expectedError: ptr("Error unmarshaling input YAML: Error decoding YAML key: go-yaml load error in resolver at <unknown position>: cannot construct !!str `badkey` as a !!int"),
 		},
 		{
 			name:          "non-scalar as key 1",
 			input:         "? [1]\n: foo\n",
-			expectedError: ptr("yaml: unmarshal errors:\n  line 1: cannot unmarshal !!seq into string"),
+			expectedError: ptr("yaml: construct errors: line 1: cannot construct !!seq into string"),
 		},
 		{
 			name:          "non-scalar as key 2",
 			input:         "? {a: b}\n: foo\n",
-			expectedError: ptr("yaml: unmarshal errors:\n  line 1: cannot unmarshal !!map into string"),
+			expectedError: ptr("yaml: construct errors: line 1: cannot construct !!map into string"),
 		},
 		{
 			name:          "non-scalar as key 3",
