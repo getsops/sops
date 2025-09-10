@@ -502,8 +502,7 @@ rootunique:
 	s := new(Store)
 	_, err := s.LoadPlainFile([]byte(data))
 	assert.NotNil(t, err)
-	assert.Equal(t, `yaml: unmarshal errors:
-  line 3: mapping key "hello" already defined at line 2`, err.Error())
+	assert.Equal(t, `yaml: construct errors: line 3: mapping key "hello" already defined at line 2`, err.Error())
 }
 
 func TestRecursiveAliases(t *testing.T) {
