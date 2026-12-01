@@ -15,8 +15,9 @@ import (
 
 	"filippo.io/age"
 	"filippo.io/age/agessh"
-	"github.com/getsops/sops/v3/fsio"
 	"golang.org/x/crypto/ssh"
+
+	"github.com/getsops/sops/v3/fsio"
 )
 
 // readPublicKeyFile attempts to read a public key based on the given private

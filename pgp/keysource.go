@@ -22,11 +22,11 @@ import (
 
 	"github.com/ProtonMail/go-crypto/openpgp"
 	"github.com/ProtonMail/go-crypto/openpgp/armor"
-	"github.com/getsops/sops/v3/fsio"
 	gpgagent "github.com/getsops/gopgagent"
 	"github.com/sirupsen/logrus"
 	"golang.org/x/term"
 
+	"github.com/getsops/sops/v3/fsio"
 	"github.com/getsops/sops/v3/logging"
 )
 

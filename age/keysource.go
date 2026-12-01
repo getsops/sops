@@ -16,12 +16,12 @@ import (
 	"filippo.io/age/agessh"
 	"filippo.io/age/armor"
 	"filippo.io/age/plugin"
+	"github.com/google/shlex"
 	"github.com/sirupsen/logrus"
-	"github.com/getsops/sops/v3/fsio"
 	"golang.org/x/crypto/ssh"
 
+	"github.com/getsops/sops/v3/fsio"
 	"github.com/getsops/sops/v3/logging"
-	"github.com/google/shlex"
 )
 
 const (
