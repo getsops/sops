@@ -133,11 +133,12 @@ func TestConcurrentReadAndClear(t *testing.T) {
 	go func() {
 		for range 100 {
 			b, err := Read(fifoPath)
-			if err == nil {
-				_ = len(b)
-				if len(b) > 0 {
-					_ = b[0]
-				}
+			if err != nil {
+				t.Errorf("Read failed: %v", err)
+				continue
+			}
+			if len(b) == 0 || bytes.Contains(b, []byte{0}) || len(bytes.ReplaceAll(b, []byte("secret_value"), nil)) != 0 {
+				t.Errorf("unexpected content from FIFO: %q", b)
 			}
 		}
 		done <- true
@@ -160,7 +161,7 @@ func TestAnonymousPipe(t *testing.T) {
 	}
 	defer r.Close()
 
-	path := filepath.Join("/proc/self/fd", fmt.Sprintf("%d", r.Fd()))
+	path := filepath.Join("/dev/fd", fmt.Sprintf("%d", r.Fd()))
 
 	content := []byte("anonymous pipe secret key")
 
@@ -209,7 +210,7 @@ func TestConcurrentReads(t *testing.T) {
 	}
 	defer r.Close()
 
-	path := filepath.Join("/proc/self/fd", fmt.Sprintf("%d", r.Fd()))
+	path := filepath.Join("/dev/fd", fmt.Sprintf("%d", r.Fd()))
 	content := []byte("concurrent shared secret key")
 
 	go func() {
@@ -217,18 +218,15 @@ func TestConcurrentReads(t *testing.T) {
 		_, _ = w.Write(content)
 	}()
 
-	_, err = Read(path)
-	if err != nil {
-		t.Fatalf("initial read failed: %v", err)
-	}
-
 	const numGoroutines = 50
 	var wg sync.WaitGroup
+	start := make(chan struct{})
 	wg.Add(numGoroutines)
 
 	for range numGoroutines {
 		go func() {
 			defer wg.Done()
+			<-start
 			b, err := Read(path)
 			if err != nil {
 				t.Errorf("Read failed: %v", err)
@@ -240,6 +238,7 @@ func TestConcurrentReads(t *testing.T) {
 		}()
 	}
 
+	close(start)
 	wg.Wait()
 	ClearCache()
 }
