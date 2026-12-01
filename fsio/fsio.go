@@ -51,9 +51,7 @@ func resolvePath(path string) (string, bool) {
 		_, ok := fileStreamCache.Load(path)
 		return path, ok
 	}
-	isStream := fileInfo.Mode()&os.ModeNamedPipe != 0 ||
-		fileInfo.Mode()&os.ModeCharDevice != 0 ||
-		fileInfo.Mode()&os.ModeSocket != 0
+	isStream := fileInfo.Mode()&os.ModeNamedPipe != 0
 	return path, isStream
 }
 

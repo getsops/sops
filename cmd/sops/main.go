@@ -77,6 +77,11 @@ func warnMoreThanOnePositionalArgument(c *cli.Context) {
 
 func main() {
 	defer fsio.ClearCache()
+	logrus.RegisterExitHandler(fsio.ClearCache)
+	cli.OsExiter = func(exitCode int) {
+		fsio.ClearCache()
+		os.Exit(exitCode)
+	}
 
 	cli.VersionPrinter = version.PrintVersion
 	app := cli.NewApp()
