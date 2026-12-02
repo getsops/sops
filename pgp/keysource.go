@@ -174,6 +174,7 @@ func (d GnuPGHome) ImportFile(path string) error {
 	if err != nil {
 		return fmt.Errorf("cannot read armored key data from file: %w", err)
 	}
+	defer clear(b)
 	return d.Import(b)
 }
 

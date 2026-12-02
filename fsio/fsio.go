@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 )
 
@@ -14,6 +15,33 @@ type cacheEntry struct {
 	data    []byte
 	err     error
 	cleared bool
+	refs    int
+}
+
+type streamReadCloser struct {
+	mu     sync.Mutex
+	reader *bytes.Reader
+	buf    []byte
+}
+
+func (s *streamReadCloser) Read(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.reader == nil {
+		return 0, os.ErrClosed
+	}
+	return s.reader.Read(p)
+}
+
+func (s *streamReadCloser) Close() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.buf != nil {
+		clear(s.buf)
+		s.buf = nil
+		s.reader = nil
+	}
+	return nil
 }
 
 var fileStreamCache sync.Map
@@ -28,15 +56,29 @@ func ClearCache() {
 	fileStreamCache.Range(func(key, value any) bool {
 		if entry, ok := value.(*cacheEntry); ok {
 			entry.mu.Lock()
-			clear(entry.data)
 			entry.cleared = true
-			entry.mu.Unlock()
 			fileStreamCache.CompareAndDelete(key, entry)
+			if entry.refs == 0 && entry.data != nil {
+				clear(entry.data)
+			}
+			entry.mu.Unlock()
 		} else {
 			fileStreamCache.Delete(key)
 		}
 		return true
 	})
+}
+
+func isFDPath(path string) bool {
+	if strings.HasPrefix(path, "/dev/fd/") || path == "/dev/stdin" {
+		return true
+	}
+	if rest, ok := strings.CutPrefix(path, "/proc/"); ok {
+		if _, rest, ok := strings.Cut(rest, "/"); ok {
+			return strings.HasPrefix(rest, "fd/")
+		}
+	}
+	return false
 }
 
 func resolvePath(path string) (string, bool) {
@@ -46,12 +88,15 @@ func resolvePath(path string) (string, bool) {
 	if _, ok := fileStreamCache.Load(path); ok {
 		return path, true
 	}
+	if isFDPath(path) {
+		return path, true
+	}
 	fileInfo, err := os.Stat(path)
 	if err != nil {
 		_, ok := fileStreamCache.Load(path)
 		return path, ok
 	}
-	isStream := fileInfo.Mode()&os.ModeNamedPipe != 0
+	isStream := fileInfo.Mode()&(os.ModeNamedPipe|os.ModeCharDevice|os.ModeSocket) != 0
 	return path, isStream
 }
 
@@ -60,36 +105,43 @@ func readStream(path string) ([]byte, error) {
 		val, _ := fileStreamCache.LoadOrStore(path, &cacheEntry{})
 		entry := val.(*cacheEntry)
 
+		entry.mu.Lock()
+		if entry.cleared {
+			entry.mu.Unlock()
+			continue
+		}
+		entry.refs++
+		entry.mu.Unlock()
+
 		entry.once.Do(func() {
 			b, err := os.ReadFile(path)
 			entry.mu.Lock()
 			if err != nil {
 				entry.err = err
-				entry.mu.Unlock()
+				entry.cleared = true
 				fileStreamCache.CompareAndDelete(path, entry)
-				return
-			}
-			if !entry.cleared {
-				entry.data = b
 			} else {
-				clear(b)
+				entry.data = b
 			}
 			entry.mu.Unlock()
 		})
 
-		entry.mu.RLock()
-		if entry.err != nil {
-			err := entry.err
-			entry.mu.RUnlock()
+		entry.mu.Lock()
+		err := entry.err
+		var b []byte
+		if err == nil {
+			b = make([]byte, len(entry.data))
+			copy(b, entry.data)
+		}
+		entry.refs--
+		if entry.cleared && entry.refs == 0 && entry.data != nil {
+			clear(entry.data)
+		}
+		entry.mu.Unlock()
+
+		if err != nil {
 			return nil, err
 		}
-		if entry.cleared {
-			entry.mu.RUnlock()
-			continue
-		}
-		b := make([]byte, len(entry.data))
-		copy(b, entry.data)
-		entry.mu.RUnlock()
 		return b, nil
 	}
 }
@@ -105,7 +157,7 @@ func Read(path string) ([]byte, error) {
 }
 
 // Open opens a file from the given path. If it is a stream, it loads the content
-// into the cache and returns a reader over the cached bytes.
+// into the cache and returns a reader over the cached bytes that zeroes its copy on Close.
 func Open(path string) (io.ReadCloser, error) {
 	path, isStream := resolvePath(path)
 	if isStream {
@@ -113,7 +165,10 @@ func Open(path string) (io.ReadCloser, error) {
 		if err != nil {
 			return nil, err
 		}
-		return io.NopCloser(bytes.NewReader(b)), nil
+		return &streamReadCloser{
+			reader: bytes.NewReader(b),
+			buf:    b,
+		}, nil
 	}
 	return os.Open(path)
 }

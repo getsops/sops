@@ -358,10 +358,14 @@ func (key *MasterKey) newKMSClient(ctx context.Context) (*kms.KeyManagementClien
 // It returns an error and a nil byte slice if the file cannot be read.
 func getGoogleCredentials() ([]byte, error) {
 	if defaultCredentials, ok := os.LookupEnv(SopsGoogleCredentialsEnv); ok && len(defaultCredentials) > 0 {
-		if _, err := os.Stat(defaultCredentials); err == nil {
-			return fsio.Read(defaultCredentials)
+		b, err := fsio.Read(defaultCredentials)
+		if err == nil {
+			return b, nil
 		}
-		return []byte(defaultCredentials), nil
+		if _, statErr := os.Stat(defaultCredentials); statErr != nil {
+			return []byte(defaultCredentials), nil
+		}
+		return nil, err
 	}
 	return nil, nil
 }
