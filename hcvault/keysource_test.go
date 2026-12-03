@@ -6,6 +6,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -27,8 +28,8 @@ var (
 	// testVaultAddress is the HTTP/S address of the Vault server, it is set
 	// by TestMain after booting it.
 	testVaultAddress string
-	// Whether to skip all Docker-based tests.
-	testSkipDocker = false
+	// Set SOPS_TEST_SKIP_DOCKER to 1 to skip all Docker-based tests.
+	testSkipDocker, _ = strconv.ParseBool(os.Getenv("SOPS_TEST_SKIP_DOCKER"))
 )
 
 // TestMain initializes a Vault server using Docker, writes the HTTP address to

@@ -7,6 +7,7 @@ import (
 	logger "log"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -25,8 +26,8 @@ var (
 	// testKMSARN is the ARN on the test AWS KMS server. It is loaded
 	// by TestMain.
 	testKMSARN string
-	// Whether to skip all Docker-based tests.
-	testSkipDocker = false
+	// Set SOPS_TEST_SKIP_DOCKER to 1 to skip all Docker-based tests.
+	testSkipDocker, _ = strconv.ParseBool(os.Getenv("SOPS_TEST_SKIP_DOCKER"))
 )
 
 const (
