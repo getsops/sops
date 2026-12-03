@@ -1,30 +1,22 @@
 /*
 Package pgp contains an implementation of the github.com/getsops/sops/v3.MasterKey
-interface that encrypts and decrypts the data key by first trying with the
-github.com/ProtonMail/go-crypto/openpgp package and if that fails, by calling
-the "gpg" binary.
+interface that encrypts and decrypts the data key by calling the "gpg" binary.
 */
 package pgp // import "github.com/getsops/sops/v3/pgp"
 
 import (
 	"bytes"
 	"context"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
-	"os/user"
 	"path/filepath"
 	"strings"
 	"time"
 
-	"github.com/ProtonMail/go-crypto/openpgp"
-	"github.com/ProtonMail/go-crypto/openpgp/armor"
-	gpgagent "github.com/getsops/gopgagent"
 	"github.com/sirupsen/logrus"
-	"golang.org/x/term"
 
 	"github.com/getsops/sops/v3/logging"
 )
@@ -40,16 +32,6 @@ const (
 var (
 	// pgpTTL is the duration after which a MasterKey requires rotation.
 	pgpTTL = time.Hour * 24 * 30 * 6
-	// defaultPubRing is the relative path to the pubring in the GnuPG
-	// home.
-	// NB: This format is no longer in use since GnuPG >=2.1, which switched
-	// to .kbx for new installations, and merged secring.gpg into pubring.gpg.
-	defaultPubRing = "pubring.gpg"
-	// defaultSecRing is the relative path to the secring in the GnuPG
-	// home.
-	// NB: GnuPG >= 2.1 merged this together with pubring.gpg, see
-	// defaultPubRing.
-	defaultSecRing = "secring.gpg"
 )
 
 // log is the global logger for any PGP MasterKey.
@@ -225,6 +207,8 @@ func (d GnuPGHome) ApplyToMasterKey(key *MasterKey) {
 }
 
 // DisableOpenPGP disables encrypt and decrypt operations using OpenPGP.
+//
+// Deprecated: OpenPGP library support has been removed in favor of the GnuPG binary.
 type DisableOpenPGP struct{}
 
 // ApplyToMasterKey configures the provided key to not use OpenPGP.
@@ -234,6 +218,8 @@ func (d DisableOpenPGP) ApplyToMasterKey(key *MasterKey) {
 
 // PubRing can be used to configure the absolute path to a public keyring
 // used by OpenPGP.
+//
+// Deprecated: OpenPGP library support has been removed in favor of the GnuPG binary.
 type PubRing string
 
 // ApplyToMasterKey configures the provided key to not use the GnuPG agent.
@@ -243,23 +229,13 @@ func (r PubRing) ApplyToMasterKey(key *MasterKey) {
 
 // SecRing can be used to configure the absolute path to a sec keyring
 // used by OpenPGP.
+//
+// Deprecated: OpenPGP library support has been removed in favor of the GnuPG binary.
 type SecRing string
 
 // ApplyToMasterKey configures the provided key to not use the GnuPG agent.
 func (r SecRing) ApplyToMasterKey(key *MasterKey) {
 	key.secRing = string(r)
-}
-
-// errSet is a collection of captured errors.
-type errSet []error
-
-// Error joins the errors into a "; " separated string.
-func (e errSet) Error() string {
-	str := make([]string, len(e))
-	for i, err := range e {
-		str[i] = err.Error()
-	}
-	return strings.Join(str, "; ")
 }
 
 // Encrypt encrypts the data key with the PGP key with the same
@@ -273,69 +249,17 @@ func (key *MasterKey) Encrypt(dataKey []byte) error {
 // EncryptContext encrypts the data key with the PGP key with the same
 // fingerprint as the MasterKey.
 func (key *MasterKey) EncryptContext(ctx context.Context, dataKey []byte) error {
-	var errs errSet
-
-	if !key.disableOpenPGP {
-		openpgpErr := key.encryptWithOpenPGP(dataKey)
-		if openpgpErr == nil {
-			log.WithField("fingerprint", key.Fingerprint).Info("Encryption succeeded")
-			return nil
-		}
-		errs = append(errs, fmt.Errorf("github.com/ProtonMail/go-crypto/openpgp error: %w", openpgpErr))
-	}
-
 	binaryErr := key.encryptWithGnuPG(ctx, dataKey)
 	if binaryErr == nil {
 		log.WithField("fingerprint", key.Fingerprint).Info("Encryption succeeded")
 		return nil
 	}
-	errs = append(errs, fmt.Errorf("GnuPG binary error: %w", binaryErr))
 
 	log.WithField("fingerprint", key.Fingerprint).Info("Encryption failed")
-	return fmt.Errorf("could not encrypt data key with PGP key: %w", errs)
+	return fmt.Errorf("could not encrypt data key with PGP key: GnuPG binary error: %w", binaryErr)
 }
 
-// encryptWithOpenPGP attempts to encrypt the data key using OpenPGP with the
-// PGP key that belongs to Fingerprint. It sets EncryptedDataKey, or returns
-// an error.
-func (key *MasterKey) encryptWithOpenPGP(dataKey []byte) error {
-	entity, err := key.retrievePubKey()
-	if err != nil {
-		return err
-	}
-
-	encBuf := new(bytes.Buffer)
-	armorBuf, err := armor.Encode(encBuf, "PGP MESSAGE", nil)
-	if err != nil {
-		return err
-	}
-	plainBuf, err := openpgp.Encrypt(armorBuf, []*openpgp.Entity{&entity}, nil, &openpgp.FileHints{IsBinary: true}, nil)
-	if err != nil {
-		return err
-	}
-	_, err = plainBuf.Write(dataKey)
-	if err != nil {
-		return err
-	}
-	err = plainBuf.Close()
-	if err != nil {
-		return err
-	}
-	err = armorBuf.Close()
-	if err != nil {
-		return err
-	}
-
-	b, err := io.ReadAll(encBuf)
-	if err != nil {
-		return err
-	}
-
-	key.SetEncryptedDataKey(b)
-	return nil
-}
-
-// encryptWithOpenPGP attempts to encrypt the data key using GnuPG with the
+// encryptWithGnuPG attempts to encrypt the data key using GnuPG with the
 // PGP key that belongs to Fingerprint. It sets EncryptedDataKey, or returns
 // an error.
 func (key *MasterKey) encryptWithGnuPG(ctx context.Context, dataKey []byte) error {
@@ -380,72 +304,30 @@ func (key *MasterKey) SetEncryptedDataKey(enc []byte) {
 	key.EncryptedKey = string(enc)
 }
 
-// Decrypt first attempts to obtain the data key from the EncryptedKey
-// stored in the MasterKey using OpenPGP, before falling back to GnuPG.
-// When both attempts fail, an error is returned.
+// Decrypt attempts to obtain the data key from the EncryptedKey
+// stored in the MasterKey using GnuPG.
 //
 // Consider using DecryptContext instead.
 func (key *MasterKey) Decrypt() ([]byte, error) {
 	return key.DecryptContext(context.Background())
 }
 
-// DecryptContext first attempts to obtain the data key from the EncryptedKey
-// stored in the MasterKey using OpenPGP, before falling back to GnuPG.
-// When both attempts fail, an error is returned.
+// DecryptContext attempts to obtain the data key from the EncryptedKey
+// stored in the MasterKey using GnuPG.
 func (key *MasterKey) DecryptContext(ctx context.Context) ([]byte, error) {
-	var errs errSet
-
-	if !key.disableOpenPGP {
-		dataKey, openpgpErr := key.decryptWithOpenPGP()
-		if openpgpErr == nil {
-			log.WithField("fingerprint", key.Fingerprint).Info("Decryption succeeded")
-			return dataKey, nil
-		}
-		errs = append(errs, fmt.Errorf("github.com/ProtonMail/go-crypto/openpgp error: %w", openpgpErr))
-	}
-
 	dataKey, binaryErr := key.decryptWithGnuPG(ctx)
 	if binaryErr == nil {
 		log.WithField("fingerprint", key.Fingerprint).Info("Decryption succeeded")
 		return dataKey, nil
 	}
-	errs = append(errs, fmt.Errorf("GnuPG binary error: %w", binaryErr))
 
 	log.WithField("fingerprint", key.Fingerprint).Info("Decryption failed")
-	return nil, fmt.Errorf("could not decrypt data key with PGP key: %w", errs)
-}
-
-// decryptWithOpenPGP attempts to obtain the data key from the EncryptedKey
-// using OpenPGP and returns the result.
-//
-// Note: the current development of OpenPGP vs GnuPG has moved in separate
-// directions. This means that e.g. GnuPG >=2.1 works with a .kbx format which
-// can not be read by OpenPGP. Given the further assumptions around the
-// placement of the files, and the generic fallback Decrypt uses, this raises
-// the question of how widely utilized this method still is.
-func (key *MasterKey) decryptWithOpenPGP() ([]byte, error) {
-	ring, err := key.getSecRing()
-	if err != nil {
-		return nil, fmt.Errorf("could not load secring: %s", err)
-	}
-	block, err := armor.Decode(strings.NewReader(key.EncryptedKey))
-	if err != nil {
-		return nil, fmt.Errorf("armor decoding failed: %s", err)
-	}
-	md, err := openpgp.ReadMessage(block.Body, ring, key.passphrasePrompt(), nil)
-	if err != nil {
-		return nil, fmt.Errorf("reading PGP message failed: %s", err)
-	}
-	if b, err := io.ReadAll(md.UnverifiedBody); err == nil {
-		return b, nil
-	}
-	return nil, fmt.Errorf("the key could not be decrypted with any of the PGP entries")
+	return nil, fmt.Errorf("could not decrypt data key with PGP key: GnuPG binary error: %w", binaryErr)
 }
 
 // decryptWithGnuPG attempts to obtain the data key from the EncryptedKey using
-// GnuPG and returns the result. If DisableAgent is configured on the MasterKey,
-// the GnuPG agent is not enabled. When the decryption command fails, it returns
-// the error from stdout.
+// GnuPG and returns the result. When the decryption command fails, it returns
+// the error from stderr.
 func (key *MasterKey) decryptWithGnuPG(ctx context.Context) ([]byte, error) {
 	args := []string{
 		"-d",
@@ -494,131 +376,6 @@ func (key *MasterKey) TypeToIdentifier() string {
 	return KeyTypeIdentifier
 }
 
-// retrievePubKey attempts to retrieve the public key from the public keyring
-// by Fingerprint.
-func (key *MasterKey) retrievePubKey() (openpgp.Entity, error) {
-	ring, err := key.getPubRing()
-	if err == nil {
-		fingerprints := fingerprintIndex(ring)
-		entity, ok := fingerprints[key.Fingerprint]
-		if ok {
-			return entity, nil
-		}
-	}
-	return openpgp.Entity{},
-		fmt.Errorf("key with fingerprint '%s' is not available "+
-			"in keyring", key.Fingerprint)
-}
-
-// getPubRing loads the public keyring from the configured path, or falls back
-// to defaultPubRing relative to the GnuPG home. It returns an openpgp.EntityList
-// read from the keyring, or an error.
-func (key *MasterKey) getPubRing() (openpgp.EntityList, error) {
-	path := key.pubRing
-	if path == "" {
-		path = filepath.Join(gnuPGHome(key.gnuPGHomeDir), defaultPubRing)
-	}
-	return loadRing(path)
-}
-
-// getSecRing loads the sec keyring from the configured path, or falls back
-// to defaultSecRing relative to the GnuPG home. It returns an openpgp.EntityList
-// read from the keyring, or an error.
-func (key *MasterKey) getSecRing() (openpgp.EntityList, error) {
-	path := key.secRing
-	if path == "" {
-		path = filepath.Join(gnuPGHome(key.gnuPGHomeDir), defaultSecRing)
-	}
-	if _, err := os.Lstat(path); err != nil {
-		if !os.IsNotExist(err) {
-			return nil, err
-		}
-		return key.getPubRing()
-	}
-	return loadRing(path)
-}
-
-// passphrasePrompt prompts the user for a passphrase when this is required for
-// encryption or decryption.
-func (key *MasterKey) passphrasePrompt() func(keys []openpgp.Key, symmetric bool) ([]byte, error) {
-	callCounter := 0
-	maxCalls := 3
-	return func(keys []openpgp.Key, symmetric bool) ([]byte, error) {
-		if callCounter >= maxCalls {
-			return nil, fmt.Errorf("function passphrasePrompt called too many times")
-		}
-		callCounter++
-
-		conn, err := gpgagent.NewConn()
-		if err == gpgagent.ErrNoAgent {
-			log.Infof("gpg-agent not found, continuing with manual passphrase " +
-				"input...")
-			fmt.Print("Enter PGP key passphrase: ")
-			pass, err := term.ReadPassword(int(os.Stdin.Fd()))
-			if err != nil {
-				return nil, err
-			}
-			for _, k := range keys {
-				k.PrivateKey.Decrypt(pass)
-			}
-			return pass, err
-		}
-		if err != nil {
-			return nil, fmt.Errorf("could not establish connection with gpg-agent: %s", err)
-		}
-		defer func(conn *gpgagent.Conn) {
-			if err := conn.Close(); err != nil {
-				log.Errorf("failed to close connection with gpg-agent: %s", err)
-			}
-		}(conn)
-
-		for _, k := range keys {
-			req := gpgagent.PassphraseRequest{
-				CacheKey: k.PublicKey.KeyIdShortString(),
-				Prompt:   "Passphrase",
-				Desc:     fmt.Sprintf("Unlock key %s to decrypt sops's key", k.PublicKey.KeyIdShortString()),
-			}
-			pass, err := conn.GetPassphrase(&req)
-			if err != nil {
-				return nil, fmt.Errorf("gpg-agent passphrase request errored: %s", err)
-			}
-			k.PrivateKey.Decrypt([]byte(pass))
-			return []byte(pass), nil
-		}
-
-		return nil, fmt.Errorf("no key to unlock")
-	}
-}
-
-// loadRing attempts to load the keyring from the provided path.
-// Unsupported keys are ignored as long as at least a single valid key is
-// found.
-func loadRing(path string) (openpgp.EntityList, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	keyring, err := openpgp.ReadKeyRing(f)
-	if err != nil {
-		return nil, err
-	}
-	return keyring, nil
-}
-
-// fingerprintIndex indexes the openpgp.Entity objects from the given ring
-// by their fingerprint, and returns the result.
-func fingerprintIndex(ring openpgp.EntityList) map[string]openpgp.Entity {
-	fps := make(map[string]openpgp.Entity)
-	for _, entity := range ring {
-		if entity != nil {
-			fp := strings.ToUpper(hex.EncodeToString(entity.PrimaryKey.Fingerprint[:]))
-			fps[fp] = *entity
-		}
-	}
-	return fps
-}
-
 // gpgExec runs the provided args with the gpgBinary, while restricting it to
 // homeDir when provided. Stdout and stderr can be read from the returned
 // buffers. When the command fails, an error is returned.
@@ -643,28 +400,6 @@ func gpgBinary() string {
 		return envBinary
 	}
 	return "gpg"
-}
-
-// gnuPGHome determines the GnuPG home directory, and returns its path.
-// In order of preference:
-//  1. customPath
-//  2. $GNUPGHOME
-//  3. user.Current().HomeDir/.gnupg
-//  4. $HOME/.gnupg
-func gnuPGHome(customPath string) string {
-	if customPath != "" {
-		return customPath
-	}
-
-	dir := os.Getenv("GNUPGHOME")
-	if dir == "" {
-		usr, err := user.Current()
-		if err != nil {
-			return filepath.Join(os.Getenv("HOME"), ".gnupg")
-		}
-		return filepath.Join(usr.HomeDir, ".gnupg")
-	}
-	return dir
 }
 
 // shortenFingerprint returns the short ID of the given fingerprint.
