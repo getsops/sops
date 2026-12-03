@@ -5,6 +5,7 @@ package exec
 
 import (
 	"os"
+	osExec "os/exec"
 	"os/user"
 	"testing"
 
@@ -112,4 +113,33 @@ func TestExecWithEnvPristineIncludesUserEnv(t *testing.T) {
 		Pristine:  true,
 	})
 	require.NoError(t, err, "child should have HOME even with --pristine when --user is set")
+}
+
+func TestExecWithEnvArgvPassesEnv(t *testing.T) {
+	err := ExecWithEnv(ExecOpts{
+		Argv:      []string{"sh", "-c", `test "$FOO" = "bar baz"`},
+		Plaintext: []byte{},
+		Env:       []string{"FOO=bar baz"},
+	})
+	require.NoError(t, err, "argv mode should pass the decrypted environment verbatim")
+}
+
+func TestExecWithEnvArgvExitCode(t *testing.T) {
+	err := ExecWithEnv(ExecOpts{
+		Argv:      []string{"sh", "-c", "exit 42"},
+		Plaintext: []byte{},
+	})
+	require.Error(t, err, "argv mode should propagate the child's exit code")
+	var exitErr *osExec.ExitError
+	require.ErrorAs(t, err, &exitErr)
+	assert.Equal(t, 42, exitErr.ExitCode())
+}
+
+func TestExecWithFileArgvPlaceholder(t *testing.T) {
+	err := ExecWithFile(ExecOpts{
+		Argv:      []string{"grep", "-q", "hello", "{}"},
+		Plaintext: []byte("hello"),
+		Fifo:      false,
+	})
+	require.NoError(t, err, "argv mode should substitute '{}' with the decrypted file path")
 }
