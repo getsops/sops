@@ -6,6 +6,7 @@ package aes //import "github.com/getsops/sops/v3/aes"
 import (
 	cryptoaes "crypto/aes"
 	"crypto/cipher"
+	"crypto/fips140"
 	"crypto/rand"
 	"encoding/base64"
 	"fmt"
@@ -31,7 +32,10 @@ type encryptedValue struct {
 	datatype string
 }
 
-const nonceSize int = 32
+const (
+	nonceSize     int = 32
+	fipsNonceSize int = 12
+)
 
 type stashKey struct {
 	additionalData string
@@ -90,12 +94,21 @@ func (c Cipher) Decrypt(ciphertext string, key []byte, additionalData string) (p
 		return nil, err
 	}
 
-	gcm, err := cipher.NewGCMWithNonceSize(aescipher, len(encryptedValue.iv))
+	var gcm cipher.AEAD
+	var nonce, data []byte
+	if len(encryptedValue.iv) == fipsNonceSize {
+		gcm, err = cipher.NewGCMWithRandomNonce(aescipher)
+		data = append(encryptedValue.iv, append(encryptedValue.data, encryptedValue.tag...)...)
+	} else {
+		gcm, err = cipher.NewGCMWithNonceSize(aescipher, len(encryptedValue.iv))
+		nonce = encryptedValue.iv
+		data = append(encryptedValue.data, encryptedValue.tag...)
+	}
 	if err != nil {
 		return nil, err
 	}
-	data := append(encryptedValue.data, encryptedValue.tag...)
-	decryptedBytes, err := gcm.Open(nil, encryptedValue.iv, data, []byte(additionalData))
+
+	decryptedBytes, err := gcm.Open(nil, nonce, data, []byte(additionalData))
 	if err != nil {
 		return nil, fmt.Errorf("Could not decrypt with AES_GCM: %s", err)
 	}
@@ -146,17 +159,22 @@ func (c Cipher) Encrypt(plaintext interface{}, key []byte, additionalData string
 	if err != nil {
 		return "", fmt.Errorf("Could not initialize AES GCM encryption cipher: %s", err)
 	}
+	var gcm cipher.AEAD
 	var iv []byte
-	if stash, ok := c.stash[stashKey{plaintext: plaintext, additionalData: additionalData}]; !ok {
-		iv = make([]byte, nonceSize)
-		_, err = rand.Read(iv)
-		if err != nil {
-			return "", fmt.Errorf("Could not generate random bytes for IV: %s", err)
-		}
+	if fips140.Enabled() {
+		gcm, err = cipher.NewGCMWithRandomNonce(aescipher)
 	} else {
-		iv = stash
+		if stash, ok := c.stash[stashKey{plaintext: plaintext, additionalData: additionalData}]; !ok {
+			iv = make([]byte, nonceSize)
+			_, err = rand.Read(iv)
+			if err != nil {
+				return "", fmt.Errorf("Could not generate random bytes for IV: %s", err)
+			}
+		} else {
+			iv = stash
+		}
+		gcm, err = cipher.NewGCMWithNonceSize(aescipher, nonceSize)
 	}
-	gcm, err := cipher.NewGCMWithNonceSize(aescipher, nonceSize)
 	if err != nil {
 		return "", fmt.Errorf("Could not create GCM: %s", err)
 	}
@@ -194,6 +212,10 @@ func (c Cipher) Encrypt(plaintext interface{}, key []byte, additionalData string
 		return "", fmt.Errorf("Value to encrypt has unsupported type %T", value)
 	}
 	out := gcm.Seal(nil, iv, plainBytes, []byte(additionalData))
+	if fips140.Enabled() {
+		iv = out[:fipsNonceSize]
+		out = out[fipsNonceSize:]
+	}
 	return fmt.Sprintf("ENC[AES256_GCM,data:%s,iv:%s,tag:%s,type:%s]",
 		base64.StdEncoding.EncodeToString(out[:len(out)-cryptoaes.BlockSize]),
 		base64.StdEncoding.EncodeToString(iv),
