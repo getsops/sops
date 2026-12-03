@@ -25,6 +25,8 @@ var (
 	// testKMSARN is the ARN on the test AWS KMS server. It is loaded
 	// by TestMain.
 	testKMSARN string
+	// Whether to skip all Docker-based tests.
+	testSkipDocker = false
 )
 
 const (
@@ -44,6 +46,11 @@ const (
 // It continues to run all the tests, which can make use of the various `test*`
 // variables.
 func TestMain(m *testing.M) {
+	if testSkipDocker {
+		os.Exit(m.Run())
+		return
+	}
+
 	// Uses a sensible default on Windows (TCP/HTTP) and Linux/MacOS (socket)
 	pool, err := dockertest.NewPool("")
 	if err != nil {
@@ -241,6 +248,10 @@ func TestCreds_ApplyToMasterKey(t *testing.T) {
 }
 
 func TestMasterKey_Encrypt(t *testing.T) {
+	if testSkipDocker {
+		t.Skip("skipping Docker-based test")
+	}
+
 	t.Run("encrypt", func(t *testing.T) {
 		key := createTestMasterKey(testKMSARN)
 		dataKey := []byte("UFO sightings")
@@ -281,6 +292,10 @@ func TestMasterKey_Encrypt(t *testing.T) {
 }
 
 func TestMasterKey_EncryptIfNeeded(t *testing.T) {
+	if testSkipDocker {
+		t.Skip("skipping Docker-based test")
+	}
+
 	key := createTestMasterKey(testKMSARN)
 	assert.NoError(t, key.EncryptIfNeeded([]byte("data")))
 
@@ -304,6 +319,10 @@ func TestMasterKey_SetEncryptedDataKey(t *testing.T) {
 }
 
 func TestMasterKey_Decrypt(t *testing.T) {
+	if testSkipDocker {
+		t.Skip("skipping Docker-based test")
+	}
+
 	t.Run("decrypt", func(t *testing.T) {
 		key := createTestMasterKey(testKMSARN)
 		kmsClient, err := createTestKMSClient(key)
@@ -350,6 +369,10 @@ func TestMasterKey_Decrypt(t *testing.T) {
 }
 
 func TestMasterKey_EncryptDecrypt_RoundTrip(t *testing.T) {
+	if testSkipDocker {
+		t.Skip("skipping Docker-based test")
+	}
+
 	dataKey := []byte("the wheels on the bus go round and round")
 
 	encryptKey := createTestMasterKey(testKMSARN)

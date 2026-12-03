@@ -187,7 +187,7 @@ func TestNewMasterKeyFromURI(t *testing.T) {
 
 func TestMasterKey_Encrypt(t *testing.T) {
 	if testSkipDocker {
-		return
+		t.Skip("skipping Docker-based test")
 	}
 
 	key := NewMasterKey(testVaultAddress, testEnginePath, "encrypt")
@@ -219,7 +219,7 @@ func TestMasterKey_Encrypt(t *testing.T) {
 
 func TestMasterKey_EncryptIfNeeded(t *testing.T) {
 	if testSkipDocker {
-		return
+		t.Skip("skipping Docker-based test")
 	}
 
 	key := NewMasterKey(testVaultAddress, testEnginePath, "encrypt-if-needed")
@@ -242,7 +242,7 @@ func TestMasterKey_EncryptedDataKey(t *testing.T) {
 
 func TestMasterKey_Decrypt(t *testing.T) {
 	if testSkipDocker {
-		return
+		t.Skip("skipping Docker-based test")
 	}
 
 	key := NewMasterKey(testVaultAddress, testEnginePath, "decrypt")
@@ -274,7 +274,7 @@ func TestMasterKey_Decrypt(t *testing.T) {
 
 func TestMasterKey_EncryptDecrypt_RoundTrip(t *testing.T) {
 	if testSkipDocker {
-		return
+		t.Skip("skipping Docker-based test")
 	}
 
 	token := Token(testVaultToken)
