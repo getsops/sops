@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/go-viper/mapstructure/v2"
 
@@ -84,6 +85,16 @@ func sopsToGo(value interface{}) (interface{}, error) {
 	}
 }
 
+// timeToStringHook turns a time.Time into an RFC 3339 string. YAML parses
+// unquoted timestamps (lastmodified, created_at) as time.Time, and the
+// metadata struct stores them as strings.
+func timeToStringHook(from reflect.Type, to reflect.Type, data interface{}) (interface{}, error) {
+	if t, ok := data.(time.Time); ok && to.Kind() == reflect.String {
+		return t.Format(time.RFC3339Nano), nil
+	}
+	return data, nil
+}
+
 func treeBranchToMetadata(meta sops.TreeBranch) (metadata, error) {
 	var md metadata
 	m, err := sopsToGoMap(meta)
@@ -93,6 +104,7 @@ func treeBranchToMetadata(meta sops.TreeBranch) (metadata, error) {
 	config := mapstructure.DecoderConfig{
 		Result:           &md,
 		WeaklyTypedInput: true,
+		DecodeHook:       timeToStringHook,
 	}
 	d, err := mapstructure.NewDecoder(&config)
 	if err != nil {

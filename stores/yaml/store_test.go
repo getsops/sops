@@ -2,10 +2,13 @@ package yaml
 
 import (
 	"testing"
+	"time"
 
 	"github.com/getsops/sops/v3"
 	"github.com/getsops/sops/v3/config"
+	"github.com/getsops/sops/v3/pgp"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 var PLAIN = []byte(`---
@@ -476,4 +479,27 @@ rootunique:
 	assert.NotNil(t, err)
 	assert.Equal(t, `yaml: unmarshal errors:
   line 3: mapping key "hello" already defined at line 2`, err.Error())
+}
+
+func TestLoadEncryptedFileUnquotedTimestamps(t *testing.T) {
+	// YAML parses unquoted timestamps as time.Time. SOPS writes them quoted,
+	// but a file edited by hand or by another tool may not keep the quotes.
+	data := []byte(`foo: ENC[AES256_GCM,data:dGVzdA==,iv:dGVzdA==,tag:dGVzdA==,type:str]
+sops:
+    lastmodified: 2025-01-02T00:51:06Z
+    mac: ENC[AES256_GCM,data:dGVzdA==,iv:dGVzdA==,tag:dGVzdA==,type:str]
+    pgp:
+        - created_at: 2025-01-02T00:51:06+02:00
+          enc: test
+          fp: FBC7B9E2A4F9289AC0C1D4843D16CEE4A27381B4
+    version: 3.13.3
+`)
+	tree, err := (&Store{}).LoadEncryptedFile(data)
+	require.NoError(t, err)
+	assert.Equal(t, time.Date(2025, 1, 2, 0, 51, 6, 0, time.UTC), tree.Metadata.LastModified.UTC())
+	require.Len(t, tree.Metadata.KeyGroups, 1)
+	require.Len(t, tree.Metadata.KeyGroups[0], 1)
+	pgpKey, ok := tree.Metadata.KeyGroups[0][0].(*pgp.MasterKey)
+	require.True(t, ok)
+	assert.Equal(t, time.Date(2025, 1, 1, 22, 51, 6, 0, time.UTC), pgpKey.CreationDate.UTC())
 }
