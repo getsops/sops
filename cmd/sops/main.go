@@ -195,6 +195,10 @@ func main() {
 					Name:  "pristine",
 					Usage: "insert only the decrypted values into the environment without forwarding existing environment variables",
 				},
+				cli.BoolFlag{
+					Name:  "skip-complex-values",
+					Usage: "skip map and list values instead of failing",
+				},
 				cli.StringFlag{
 					Name:  "user",
 					Usage: "the user to run the command as",
@@ -251,26 +255,9 @@ func main() {
 					return toExitError(err)
 				}
 
-				var env []string
-				for _, item := range tree.Branches[0] {
-					if stores.IsComplexValue(item.Value) {
-						return cli.NewExitError(fmt.Errorf("cannot use complex value in environment; offending key %s", item.Key), codes.ErrorGeneric)
-					}
-					if _, ok := item.Key.(sops.Comment); ok {
-						continue
-					}
-					key, ok := item.Key.(string)
-					if !ok {
-						return cli.NewExitError(fmt.Errorf("cannot use non-string keys in environment, got %T", item.Key), codes.ErrorGeneric)
-					}
-					if strings.Contains(key, "=") {
-						return cli.NewExitError(fmt.Errorf("cannot use keys with '=' in environment: %s", key), codes.ErrorGeneric)
-					}
-					value, ok := item.Value.(string)
-					if !ok {
-						value = stores.ValToString(item.Value)
-					}
-					env = append(env, fmt.Sprintf("%s=%s", key, value))
+				env, err := buildExecEnv(tree, c.Bool("skip-complex-values"))
+				if err != nil {
+					return cli.NewExitError(err, codes.ErrorGeneric)
 				}
 
 				if err := exec.ExecWithEnv(exec.ExecOpts{
