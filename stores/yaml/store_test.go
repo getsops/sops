@@ -482,8 +482,6 @@ rootunique:
 }
 
 func TestLoadEncryptedFileUnquotedTimestamps(t *testing.T) {
-	// YAML parses unquoted timestamps as time.Time. SOPS writes them quoted,
-	// but a file edited by hand or by another tool may not keep the quotes.
 	data := []byte(`foo: ENC[AES256_GCM,data:dGVzdA==,iv:dGVzdA==,tag:dGVzdA==,type:str]
 sops:
     lastmodified: 2025-01-02T00:51:06Z

@@ -85,9 +85,7 @@ func sopsToGo(value interface{}) (interface{}, error) {
 	}
 }
 
-// timeToStringHook turns a time.Time into an RFC 3339 string. YAML parses
-// unquoted timestamps (lastmodified, created_at) as time.Time, and the
-// metadata struct stores them as strings.
+// timeToStringHook converts time.Time values to RFC 3339 strings.
 func timeToStringHook(from reflect.Type, to reflect.Type, data interface{}) (interface{}, error) {
 	if t, ok := data.(time.Time); ok && to.Kind() == reflect.String {
 		return t.Format(time.RFC3339Nano), nil
