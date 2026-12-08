@@ -447,6 +447,7 @@ func userVaultToken() (string, error) {
 		}
 		return "", err
 	}
+	defer clear(b)
 	return strings.TrimSpace(string(b)), nil
 }
 

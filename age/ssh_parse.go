@@ -51,6 +51,7 @@ func parseSSHIdentityFromPrivateKeyFile(keyPath string) (age.Identity, error) {
 		if pubKey == nil {
 			pubKey, err = readPublicKeyFile(keyPath)
 			if err != nil {
+				clear(contents)
 				return nil, err
 			}
 		}
@@ -63,10 +64,12 @@ func parseSSHIdentityFromPrivateKeyFile(keyPath string) (age.Identity, error) {
 		}
 		i, err := agessh.NewEncryptedSSHIdentity(pubKey, contents, passphrasePrompt)
 		if err != nil {
+			clear(contents)
 			return nil, fmt.Errorf("could not create encrypted SSH identity: %w", err)
 		}
 		return i, nil
 	}
+	clear(contents)
 	if err != nil {
 		return nil, fmt.Errorf("malformed SSH identity in %q: %w", keyPath, err)
 	}

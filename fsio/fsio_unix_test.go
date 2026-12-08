@@ -4,6 +4,7 @@ package fsio
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 )
 
 func TestReadStreamFile(t *testing.T) {
@@ -100,7 +102,9 @@ func TestConcurrentReadAndClear(t *testing.T) {
 	}
 
 	stop := make(chan struct{})
+	writerDone := make(chan struct{})
 	go func() {
+		defer close(writerDone)
 		for {
 			select {
 			case <-stop:
@@ -148,9 +152,149 @@ func TestConcurrentReadAndClear(t *testing.T) {
 	<-done
 
 	close(stop)
-	dummy, err := os.OpenFile(fifoPath, os.O_RDONLY|syscall.O_NONBLOCK, 0)
-	if err == nil {
-		dummy.Close()
+	for {
+		select {
+		case <-writerDone:
+			ClearCache()
+			return
+		default:
+			if dummy, err := os.OpenFile(fifoPath, os.O_RDONLY|syscall.O_NONBLOCK, 0); err == nil {
+				_, _ = io.Copy(io.Discard, dummy)
+				dummy.Close()
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
+}
+
+func TestClearCacheDuringInFlightAnonymousPipeRead(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("failed to create pipe: %v", err)
+	}
+	defer r.Close()
+
+	path := filepath.Join("/dev/fd", fmt.Sprintf("%d", r.Fd()))
+	absPath, err := filepath.Abs(path)
+	if err != nil {
+		t.Fatalf("failed to resolve abs path: %v", err)
+	}
+	part1 := []byte("first-half-")
+	part2 := []byte("second-half-secret")
+	expected := append(append([]byte(nil), part1...), part2...)
+
+	// Write part1 without closing w, so os.ReadFile blocks mid-stream.
+	if _, err := w.Write(part1); err != nil {
+		t.Fatalf("failed to write part1: %v", err)
+	}
+
+	const numReaders = 10
+	var wg sync.WaitGroup
+	wg.Add(numReaders)
+	for range numReaders {
+		go func() {
+			defer wg.Done()
+			b, err := Read(path)
+			if err != nil {
+				t.Errorf("in-flight Read failed: %v", err)
+				return
+			}
+			if !bytes.Equal(b, expected) {
+				t.Errorf("expected %q, got %q", expected, b)
+			}
+		}()
+	}
+
+	// Wait until all readers are registered on the in-flight cacheEntry.
+	var entry *cacheEntry
+	for {
+		if val, ok := fileStreamCache.Load(absPath); ok {
+			e := val.(*cacheEntry)
+			e.mu.RLock()
+			refs := e.refs
+			e.mu.RUnlock()
+			if refs == numReaders {
+				entry = e
+				break
+			}
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	// Clear the cache while os.ReadFile is still blocked waiting for EOF.
+	ClearCache()
+
+	if _, ok := fileStreamCache.Load(absPath); ok {
+		t.Error("expected entry to be removed from cache immediately on ClearCache")
+	}
+
+	// Complete the write so in-flight readers finish.
+	if _, err := w.Write(part2); err != nil {
+		t.Fatalf("failed to write part2: %v", err)
+	}
+	w.Close()
+
+	wg.Wait()
+
+	// Once all in-flight readers finish, entry.data must be zeroed.
+	entry.mu.RLock()
+	defer entry.mu.RUnlock()
+	if len(entry.data) != len(expected) {
+		t.Fatalf("expected entry.data len %d, got %d", len(expected), len(entry.data))
+	}
+	for i, b := range entry.data {
+		if b != 0 {
+			t.Errorf("expected byte %d of cleared in-flight entry to be 0, got %d", i, b)
+		}
+	}
+}
+
+func TestOpenZeroesBufferOnClose(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("failed to create pipe: %v", err)
+	}
+	defer r.Close()
+	defer ClearCache()
+
+	path := filepath.Join("/dev/fd", fmt.Sprintf("%d", r.Fd()))
+	content := []byte("secret-reader-buffer")
+	go func() {
+		defer w.Close()
+		_, _ = w.Write(content)
+	}()
+
+	rc, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open failed: %v", err)
+	}
+	src, ok := rc.(*streamReadCloser)
+	if !ok {
+		t.Fatalf("expected *streamReadCloser, got %T", rc)
+	}
+	backingBuf := src.buf
+
+	got, err := io.ReadAll(rc)
+	if err != nil {
+		t.Fatalf("ReadAll failed: %v", err)
+	}
+	if !bytes.Equal(got, content) {
+		t.Fatalf("expected %q, got %q", content, got)
+	}
+
+	if err := rc.Close(); err != nil {
+		t.Fatalf("Close failed: %v", err)
+	}
+
+	for i, b := range backingBuf {
+		if b != 0 {
+			t.Errorf("expected streamReadCloser buffer byte %d to be zeroed on Close, got %d", i, b)
+		}
+	}
+
+	var tmp [1]byte
+	if _, err := rc.Read(tmp[:]); !errors.Is(err, os.ErrClosed) {
+		t.Errorf("expected os.ErrClosed after Close, got %v", err)
 	}
 }
 
