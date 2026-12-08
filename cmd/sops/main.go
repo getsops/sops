@@ -183,9 +183,20 @@ func main() {
 				}},
 		},
 		{
-			Name:      "exec-env",
-			Usage:     "execute a command with decrypted values inserted into the environment",
-			ArgsUsage: "[file to decrypt] [command to run]",
+			Name: "exec-env",
+			// Do not reorder arguments, so that a literal '--' separator
+			// between the file and the command to run is preserved.
+			SkipArgReorder: true,
+			Usage:          "execute a command with decrypted values inserted into the environment",
+			ArgsUsage:      "[file to decrypt] [-- command to run]",
+			Description: `The command to run can be passed either as a single string, which is
+interpreted by a shell, or after a '--' separator, in which case it is
+executed directly with its arguments, without a shell:
+
+    sops exec-env file.env -- terraform plan -var x=1
+
+If no command is given, a subshell ($SHELL) is started with the decrypted
+values inserted into its environment.`,
 			Flags: append([]cli.Flag{
 				cli.BoolFlag{
 					Name:  "background",
@@ -210,12 +221,12 @@ func main() {
 				},
 			}, keyserviceFlags...),
 			Action: func(c *cli.Context) error {
-				if c.NArg() != 2 {
-					return common.NewExitError(fmt.Errorf("error: missing file to decrypt"), codes.ErrorGeneric)
+				execArgs, err := exec.ParseExecArgs(c.Args(), true)
+				if err != nil {
+					return toExitError(err)
 				}
 
-				fileName := c.Args()[0]
-				command := c.Args()[1]
+				fileName := execArgs.File
 
 				inputStore, err := inputStore(c, fileName)
 				if err != nil {
@@ -273,15 +284,24 @@ func main() {
 					env = append(env, fmt.Sprintf("%s=%s", key, value))
 				}
 
-				if err := exec.ExecWithEnv(exec.ExecOpts{
-					Command:     command,
+				execOpts := exec.ExecOpts{
 					Plaintext:   []byte{},
 					Background:  c.Bool("background"),
 					Pristine:    c.Bool("pristine"),
 					User:        c.String("user"),
 					SameProcess: c.Bool("same-process"),
 					Env:         env,
-				}); err != nil {
+				}
+				switch execArgs.Mode {
+				case exec.ExecArgsModeArgv:
+					execOpts.Argv = execArgs.Argv
+				case exec.ExecArgsModeSubshell:
+					execOpts.Subshell = true
+				case exec.ExecArgsModeString:
+					execOpts.Command = execArgs.Command
+				}
+
+				if err := exec.ExecWithEnv(execOpts); err != nil {
 					return toExitError(err)
 				}
 
@@ -289,9 +309,20 @@ func main() {
 			},
 		},
 		{
-			Name:      "exec-file",
-			Usage:     "execute a command with the decrypted contents as a temporary file",
-			ArgsUsage: "[file to decrypt] [command to run]",
+			Name: "exec-file",
+			// Do not reorder arguments, so that a literal '--' separator
+			// between the file and the command to run is preserved.
+			SkipArgReorder: true,
+			Usage:          "execute a command with the decrypted contents as a temporary file",
+			ArgsUsage:      "[file to decrypt] [-- command to run]",
+			Description: `The command to run can be passed either as a single string, which is
+interpreted by a shell, or after a '--' separator, in which case it is
+executed directly with its arguments, without a shell:
+
+    sops exec-file file.yml -- kubectl apply -f {}
+
+In both forms, '{}' is replaced with the path of the temporary file
+holding the decrypted contents.`,
 			Flags: append([]cli.Flag{
 				cli.BoolFlag{
 					Name:  "background",
@@ -324,12 +355,12 @@ func main() {
 				},
 			}, keyserviceFlags...),
 			Action: func(c *cli.Context) error {
-				if c.NArg() != 2 {
-					return common.NewExitError(fmt.Errorf("error: missing file to decrypt"), codes.ErrorGeneric)
+				execArgs, err := exec.ParseExecArgs(c.Args(), false)
+				if err != nil {
+					return toExitError(err)
 				}
 
-				fileName := c.Args()[0]
-				command := c.Args()[1]
+				fileName := execArgs.File
 
 				inputStore, err := inputStore(c, fileName)
 				if err != nil {
@@ -365,14 +396,20 @@ func main() {
 					log.Warn("exec-file's --background option is deprecated and will be removed in a future version of sops")
 				}
 
-				if err := exec.ExecWithFile(exec.ExecOpts{
-					Command:    command,
+				execOpts := exec.ExecOpts{
 					Plaintext:  output,
 					Background: c.Bool("background"),
 					Fifo:       !c.Bool("no-fifo"),
 					User:       c.String("user"),
 					Filename:   c.String("filename"),
-				}); err != nil {
+				}
+				if execArgs.Mode == exec.ExecArgsModeArgv {
+					execOpts.Argv = execArgs.Argv
+				} else {
+					execOpts.Command = execArgs.Command
+				}
+
+				if err := exec.ExecWithFile(execOpts); err != nil {
 					return toExitError(err)
 				}
 
