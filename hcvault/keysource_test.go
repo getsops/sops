@@ -6,6 +6,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -27,8 +28,8 @@ var (
 	// testVaultAddress is the HTTP/S address of the Vault server, it is set
 	// by TestMain after booting it.
 	testVaultAddress string
-	// Whether to skip all Docker-based tests.
-	testSkipDocker = false
+	// Set SOPS_TEST_SKIP_DOCKER to 1 to skip all Docker-based tests.
+	testSkipDocker, _ = strconv.ParseBool(os.Getenv("SOPS_TEST_SKIP_DOCKER"))
 )
 
 // TestMain initializes a Vault server using Docker, writes the HTTP address to
@@ -187,7 +188,7 @@ func TestNewMasterKeyFromURI(t *testing.T) {
 
 func TestMasterKey_Encrypt(t *testing.T) {
 	if testSkipDocker {
-		return
+		t.Skip("skipping Docker-based test")
 	}
 
 	key := NewMasterKey(testVaultAddress, testEnginePath, "encrypt")
@@ -219,7 +220,7 @@ func TestMasterKey_Encrypt(t *testing.T) {
 
 func TestMasterKey_EncryptIfNeeded(t *testing.T) {
 	if testSkipDocker {
-		return
+		t.Skip("skipping Docker-based test")
 	}
 
 	key := NewMasterKey(testVaultAddress, testEnginePath, "encrypt-if-needed")
@@ -242,7 +243,7 @@ func TestMasterKey_EncryptedDataKey(t *testing.T) {
 
 func TestMasterKey_Decrypt(t *testing.T) {
 	if testSkipDocker {
-		return
+		t.Skip("skipping Docker-based test")
 	}
 
 	key := NewMasterKey(testVaultAddress, testEnginePath, "decrypt")
@@ -274,7 +275,7 @@ func TestMasterKey_Decrypt(t *testing.T) {
 
 func TestMasterKey_EncryptDecrypt_RoundTrip(t *testing.T) {
 	if testSkipDocker {
-		return
+		t.Skip("skipping Docker-based test")
 	}
 
 	token := Token(testVaultToken)
