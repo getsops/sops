@@ -19,8 +19,8 @@ func TestLoadEncryptedFileNotSopsFile(t *testing.T) {
 		assert.NoError(t, os.WriteFile(path, []byte("# this is just a text file\n"), 0o600))
 		_, err := LoadEncryptedFile(store, path)
 		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "Could not unmarshal input data")
-		assert.Contains(t, err.Error(), "sops-encrypted file")
+		assert.Equal(t, "Could not unmarshal input data: invalid character '#' looking for beginning of value"+
+			" (is the file a SOPS-encrypted file in the expected format?)", err.Error())
 	})
 
 	t.Run("missing metadata is still reported as MetadataNotFound", func(t *testing.T) {
@@ -28,6 +28,6 @@ func TestLoadEncryptedFileNotSopsFile(t *testing.T) {
 		assert.NoError(t, os.WriteFile(path, []byte(`{"a": "b"}`), 0o600))
 		_, err := LoadEncryptedFile(store, path)
 		assert.Equal(t, sops.MetadataNotFound, err)
-		assert.Contains(t, err.Error(), "does not appear to be encrypted with sops")
+		assert.Equal(t, "sops metadata not found: the file does not appear to be encrypted with SOPS", err.Error())
 	})
 }
