@@ -721,7 +721,15 @@ func Test_shortenFingerprint(t *testing.T) {
 // TODO(hidde): previous tests kept around for now.
 
 func TestPGP(t *testing.T) {
+	gnuPGHome, err := NewGnuPGHome()
+	assert.NoError(t, err)
+	t.Cleanup(func() {
+		_ = os.RemoveAll(gnuPGHome.String())
+	})
+	assert.NoError(t, gnuPGHome.ImportFile("sops_functional_tests_key.asc"))
+
 	key := NewMasterKeyFromFingerprint("FBC7B9E2A4F9289AC0C1D4843D16CEE4A27381B4")
+	gnuPGHome.ApplyToMasterKey(key)
 	f := func(x []byte) bool {
 		if len(x) == 0 {
 			return true

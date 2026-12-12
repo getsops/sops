@@ -86,7 +86,7 @@ func main() {
 		},
 		cli.StringSliceFlag{
 			Name:   "keyservice",
-			Usage:  "Specify the key services to use in addition to the local one. Can be specified more than once. Syntax: protocol://address. Example: tcp://myserver.com:5000",
+			Usage:  "Specify the key services to use in addition to the local one. Can be specified more than once. Syntax: protocol://address. Example: unix:///home/myuser/sops.sock",
 			EnvVar: "SOPS_KEYSERVICE",
 		},
 	}
@@ -482,7 +482,7 @@ func main() {
 				},
 				cli.StringFlag{
 					Name:  "address, addr",
-					Usage: "address to listen on, e.g. '127.0.0.1:5000' or '/tmp/sops.sock'",
+					Usage: "address to listen on, e.g. '127.0.0.1:5000' or '/home/myuser/sops.sock'",
 					Value: "127.0.0.1:5000",
 				},
 				cli.BoolFlag{
@@ -993,6 +993,14 @@ func main() {
 				cli.StringFlag{
 					Name:  "encrypted-regex",
 					Usage: "set the encrypted key regex. When specified, only keys matching the regex will be encrypted.",
+				},
+				cli.StringFlag{
+					Name:  "unencrypted-comment-regex",
+					Usage: "set the unencrypted comment suffix. When specified, only keys that have comment matching the regex will be left unencrypted.",
+				},
+				cli.StringFlag{
+					Name:  "encrypted-comment-regex",
+					Usage: "set the encrypted comment suffix. When specified, only keys that have comment matching the regex will be encrypted.",
 				},
 				cli.StringFlag{
 					Name:  "encryption-context",
