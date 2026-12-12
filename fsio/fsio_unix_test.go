@@ -428,3 +428,76 @@ func TestCacheTTLExpiration(t *testing.T) {
 	}
 	entry.mu.RUnlock()
 }
+
+func TestReusedStreamPath(t *testing.T) {
+	tempDir := t.TempDir()
+	path := filepath.Join(tempDir, "reused_path")
+
+	if err := syscall.Mkfifo(path, 0o600); err != nil {
+		t.Fatalf("failed to create first FIFO: %v", err)
+	}
+	first := []byte("first stream secret")
+	go func() {
+		f, err := os.OpenFile(path, os.O_WRONLY, 0)
+		if err != nil {
+			return
+		}
+		defer f.Close()
+		_, _ = f.Write(first)
+	}()
+
+	b1, err := Read(path)
+	if err != nil {
+		t.Fatalf("first Read failed: %v", err)
+	}
+	if !bytes.Equal(b1, first) {
+		t.Fatalf("expected %q, got %q", first, b1)
+	}
+
+	// Replace the FIFO at the same path with a new FIFO (new inode).
+	if err := os.Remove(path); err != nil {
+		t.Fatalf("failed to remove first FIFO: %v", err)
+	}
+	if err := syscall.Mkfifo(path, 0o600); err != nil {
+		t.Fatalf("failed to create second FIFO: %v", err)
+	}
+	second := []byte("second stream secret")
+	go func() {
+		f, err := os.OpenFile(path, os.O_WRONLY, 0)
+		if err != nil {
+			return
+		}
+		defer f.Close()
+		_, _ = f.Write(second)
+	}()
+
+	b2, err := Read(path)
+	if err != nil {
+		t.Fatalf("second Read failed: %v", err)
+	}
+	if !bytes.Equal(b2, second) {
+		t.Fatalf("expected %q after FIFO replacement, got %q", second, b2)
+	}
+
+	// Replace the FIFO with a regular file at the same path.
+	if err := os.Remove(path); err != nil {
+		t.Fatalf("failed to remove second FIFO: %v", err)
+	}
+	regular := []byte("regular file content")
+	if err := os.WriteFile(path, regular, 0o600); err != nil {
+		t.Fatalf("failed to write regular file: %v", err)
+	}
+
+	b3, err := Read(path)
+	if err != nil {
+		t.Fatalf("third Read (regular file) failed: %v", err)
+	}
+	if !bytes.Equal(b3, regular) {
+		t.Fatalf("expected %q for regular file, got %q", regular, b3)
+	}
+	if _, ok := fileStreamCache.Load(path); ok {
+		t.Error("expected regular file replacement to evict stream cache entry")
+	}
+
+	ClearCache()
+}

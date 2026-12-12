@@ -76,19 +76,33 @@ func resolvePath(path string) (string, os.FileInfo, bool) {
 	if absPath, err := filepath.Abs(path); err == nil {
 		path = absPath
 	}
-	if val, ok := fileStreamCache.Load(path); ok {
-		if entry, ok := val.(*cacheEntry); ok {
-			return path, entry.fileInfo, true
-		}
-		return path, nil, true
-	}
 	fileInfo, err := os.Stat(path)
 	if err != nil {
-		_, ok := fileStreamCache.Load(path)
-		return path, nil, ok
+		if val, ok := fileStreamCache.Load(path); ok {
+			if entry, ok := val.(*cacheEntry); ok {
+				return path, entry.fileInfo, true
+			}
+			return path, nil, true
+		}
+		return path, nil, false
 	}
 	if fileInfo.Mode()&os.ModeNamedPipe == 0 {
+		if val, ok := fileStreamCache.Load(path); ok {
+			if entry, ok := val.(*cacheEntry); ok {
+				evictEntry(path, entry)
+			} else {
+				fileStreamCache.Delete(path)
+			}
+		}
 		return path, fileInfo, false
+	}
+	if val, ok := fileStreamCache.Load(path); ok {
+		if entry, ok := val.(*cacheEntry); ok {
+			if entry.fileInfo != nil && os.SameFile(entry.fileInfo, fileInfo) {
+				return path, fileInfo, true
+			}
+			evictEntry(path, entry)
+		}
 	}
 	matchedKey := path
 	fileStreamCache.Range(func(key, value any) bool {
