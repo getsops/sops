@@ -24,8 +24,9 @@ var (
 	cacheTTL        atomic.Int64
 	fileStreamCache sync.Map
 
-	clearersMu sync.Mutex
-	clearers   []func()
+	clearersMu    sync.Mutex
+	clearers      = make(map[uint64]func())
+	nextClearerID uint64
 )
 
 func init() {
@@ -55,15 +56,30 @@ func SetTTL(d time.Duration) {
 	cacheTTL.Store(int64(d))
 }
 
-// RegisterClearer registers a callback to be invoked whenever Clear is called.
-// Other SOPS packages can use this to integrate their own caches with Clear.
-func RegisterClearer(fn func()) {
+// RegisterClearer registers a callback to be invoked whenever Clear is called,
+// and returns an idempotent unregister function that removes the callback.
+//
+// Intended for one-time, package-level registration (e.g. in init()). Callers
+// with shorter lifetimes must invoke the returned unregister function when done
+// so callbacks do not accumulate globally.
+func RegisterClearer(fn func()) func() {
 	if fn == nil {
-		return
+		return func() {}
 	}
 	clearersMu.Lock()
-	clearers = append(clearers, fn)
+	id := nextClearerID
+	nextClearerID++
+	clearers[id] = fn
 	clearersMu.Unlock()
+
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			clearersMu.Lock()
+			delete(clearers, id)
+			clearersMu.Unlock()
+		})
+	}
 }
 
 type cacheEntry struct {
@@ -104,8 +120,10 @@ func Clear() {
 	})
 
 	clearersMu.Lock()
-	fns := make([]func(), len(clearers))
-	copy(fns, clearers)
+	fns := make([]func(), 0, len(clearers))
+	for _, fn := range clearers {
+		fns = append(fns, fn)
+	}
 	clearersMu.Unlock()
 
 	for _, fn := range fns {
@@ -238,9 +256,22 @@ func ReadFile(path string) ([]byte, error) {
 	return os.ReadFile(path)
 }
 
+type wipeCloser struct {
+	*bytes.Reader
+	buf []byte
+}
+
+func (w *wipeCloser) Close() error {
+	w.Reader.Reset(nil)
+	clear(w.buf)
+	w.buf = nil
+	return nil
+}
+
 // OpenFile opens a file from the given path. When caching is enabled and the
 // path is a stream, it loads the content into the cache (up to 10 MiB) and
-// returns a reader over the cached bytes.
+// returns a ReadCloser over a copy of the cached bytes; calling Close zeroes
+// that copy.
 func OpenFile(path string) (io.ReadCloser, error) {
 	if !IsEnabled() {
 		return os.Open(path)
@@ -251,7 +282,7 @@ func OpenFile(path string) (io.ReadCloser, error) {
 		if err != nil {
 			return nil, err
 		}
-		return io.NopCloser(bytes.NewReader(b)), nil
+		return &wipeCloser{Reader: bytes.NewReader(b), buf: b}, nil
 	}
 	return os.Open(path)
 }

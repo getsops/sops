@@ -539,3 +539,49 @@ func TestReusedStreamPath(t *testing.T) {
 		t.Error("expected regular file replacement to evict stream cache entry")
 	}
 }
+
+func TestOpenFileCloseWipesBuffer(t *testing.T) {
+	Enable()
+	t.Cleanup(Disable)
+
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("failed to create pipe: %v", err)
+	}
+	defer r.Close()
+
+	path := filepath.Join("/dev/fd", fmt.Sprintf("%d", r.Fd()))
+	content := []byte("openfile secret copy")
+
+	go func() {
+		defer w.Close()
+		_, _ = w.Write(content)
+	}()
+
+	rc, err := OpenFile(path)
+	if err != nil {
+		t.Fatalf("OpenFile failed: %v", err)
+	}
+	wc, ok := rc.(*wipeCloser)
+	if !ok {
+		t.Fatalf("expected *wipeCloser, got %T", rc)
+	}
+	buf := wc.buf
+
+	got, err := io.ReadAll(rc)
+	if err != nil {
+		t.Fatalf("ReadAll failed: %v", err)
+	}
+	if !bytes.Equal(got, content) {
+		t.Fatalf("expected %q, got %q", content, got)
+	}
+
+	if err := rc.Close(); err != nil {
+		t.Fatalf("Close failed: %v", err)
+	}
+	for i, b := range buf {
+		if b != 0 {
+			t.Errorf("expected returned buffer byte at index %d to be zeroed after Close, got %d", i, b)
+		}
+	}
+}

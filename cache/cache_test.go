@@ -15,19 +15,22 @@ func TestDisabledByDefault(t *testing.T) {
 }
 
 func TestRegisterClearer(t *testing.T) {
-	var called atomic.Bool
-	RegisterClearer(func() {
-		called.Store(true)
+	var calls atomic.Int32
+	unregister := RegisterClearer(func() {
+		calls.Add(1)
 	})
-	t.Cleanup(func() {
-		clearersMu.Lock()
-		clearers = nil
-		clearersMu.Unlock()
-	})
+	t.Cleanup(unregister)
 
 	Clear()
-	if !called.Load() {
-		t.Error("expected registered clearer to be called on Clear")
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("expected 1 call after Clear, got %d", got)
+	}
+
+	unregister()
+	unregister() // idempotent
+	Clear()
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("expected no additional calls after unregister, got %d", got)
 	}
 }
 
