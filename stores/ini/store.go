@@ -42,26 +42,29 @@ func (store Store) encodeTree(branches sops.TreeBranches) ([]byte, error) {
 				return nil, fmt.Errorf("Error encoding section: Section values should always be TreeBranches")
 			}
 
-			first := 0
-			if len(itemTree) > 0 {
-				if sectionComment, ok := itemTree[0].Key.(sops.Comment); ok {
-					section.Comment = iniComment(sectionComment.Value)
-					first = 1
-				}
-			}
-
 			var lastItem *ini.Key
-			for i := first; i < len(itemTree); i++ {
-				keyVal := itemTree[i]
+			lastItemHasComment := false
+			for _, keyVal := range itemTree {
 				if comment, ok := keyVal.Key.(sops.Comment); ok {
 					if lastItem != nil {
-						lastItem.Comment = iniComment(comment.Value)
+						if lastItemHasComment {
+							lastItem.Comment += "\n"
+						}
+						lastItem.Comment += iniComment(comment.Value)
+						lastItemHasComment = true
+					} else {
+						if lastItemHasComment {
+							section.Comment += "\n"
+						}
+						section.Comment += iniComment(comment.Value)
+						lastItemHasComment = true
 					}
 				} else {
 					lastItem, err = section.NewKey(keyVal.Key.(string), stores.ValToString(keyVal.Value))
 					if err != nil {
 						return nil, fmt.Errorf("Error encoding key: %s", err)
 					}
+					lastItemHasComment = false
 				}
 			}
 		}
@@ -74,23 +77,25 @@ func (store Store) encodeTree(branches sops.TreeBranches) ([]byte, error) {
 // iniComment prepares a comment for the INI library. When writing, the
 // library looks at the first character of every comment line, and panics if a
 // line is empty. Such lines show up for example when a comment block starts
-// with a line that only consists of comment characters, like ';;;;;', since
-// stripCommentChar removes all of them.
+// with a line that only has a comment character, like ';'.
 func iniComment(comment string) string {
 	lines := strings.Split(comment, ini.LineBreak)
 	for i, line := range lines {
 		if line == "" {
 			lines[i] = ";"
+		} else if i == 0 {
+			lines[i] = "; " + line
 		}
 	}
 	return strings.Join(lines, ini.LineBreak)
 }
 
 func (store Store) stripCommentChar(comment string) string {
+	// Remove comment character + a single optional space.
 	if strings.HasPrefix(comment, ";") {
-		comment = strings.TrimLeft(comment, "; ")
+		comment = strings.TrimPrefix(strings.TrimPrefix(comment, ";"), " ")
 	} else if strings.HasPrefix(comment, "#") {
-		comment = strings.TrimLeft(comment, "# ")
+		comment = strings.TrimPrefix(strings.TrimPrefix(comment, "#"), " ")
 	}
 	return comment
 }
@@ -122,24 +127,28 @@ func (store Store) treeItemFromSection(section *ini.Section) (sops.TreeItem, err
 	var items sops.TreeBranch
 
 	if section.Comment != "" {
-		items = append(items, sops.TreeItem{
-			Key: sops.Comment{
-				Value: store.stripCommentChar(section.Comment),
-			},
-			Value: nil,
-		})
+		for _, line := range strings.Split(section.Comment, ini.LineBreak) {
+			items = append(items, sops.TreeItem{
+				Key: sops.Comment{
+					Value: store.stripCommentChar(line),
+				},
+				Value: nil,
+			})
+		}
 	}
 
 	for _, key := range section.Keys() {
 		item := sops.TreeItem{Key: key.Name(), Value: key.Value()}
 		items = append(items, item)
 		if key.Comment != "" {
-			items = append(items, sops.TreeItem{
-				Key: sops.Comment{
-					Value: store.stripCommentChar(key.Comment),
-				},
-				Value: nil,
-			})
+			for _, line := range strings.Split(key.Comment, ini.LineBreak) {
+				items = append(items, sops.TreeItem{
+					Key: sops.Comment{
+						Value: store.stripCommentChar(line),
+					},
+					Value: nil,
+				})
+			}
 		}
 	}
 	sectionItem.Value = items
