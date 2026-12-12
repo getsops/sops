@@ -187,7 +187,10 @@ func TestUnmarshalMetadataFromNonSOPSFile(t *testing.T) {
 func TestEmitPlainFileWithEmptyCommentLines(t *testing.T) {
 	in := `;;;;;;;;;;;;;;;;;
 ; block comment ;
-;;;;;;;;;;;;;;;;;
+; ;;;;;;;;;;;;;;;;
+;a
+; a
+;  a
 [foo]
 ;
 ; key comment
@@ -201,12 +204,14 @@ bar = 2
 	out, err := store.EmitPlainFile(branches)
 	assert.Nil(t, err)
 	// The library writes "; " for the lines that were empty.
-	assert.Equal(t, "; \n; block comment ;\n; ;;;;;;;;;;;;;;;;\n[foo]\n; \n; key comment\nfoo = 1\nbar = 2\n", string(out))
+	assert.Equal(t, "; ;;;;;;;;;;;;;;;;\n; block comment ;\n; ;;;;;;;;;;;;;;;;\n; a\n; a\n; a\n[foo]\n; \n; key comment\nfoo = 1\nbar = 2\n", string(out))
 
-	// Reading and writing the output again does not change it.
+	// Reading and writing the output again only changes it slightly
 	again, err := store.LoadPlainFile(out)
 	assert.Nil(t, err)
 	outAgain, err := store.EmitPlainFile(again)
 	assert.Nil(t, err)
+	// Here one more comment symbol is removed. Fixing this would require breaking support for already
+	// encrypted INI file comments, therefore we have to live with it I guess... :(
 	assert.Equal(t, string(out), string(outAgain))
 }
