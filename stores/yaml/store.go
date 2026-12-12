@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/getsops/sops/v3"
@@ -75,7 +76,14 @@ func (store Store) appendCommentToMapWithInline(comment string, branch sops.Tree
 	return branch
 }
 
-func (store Store) nodeToTreeValue(node *yaml.Node, commentsWereHandled bool) (interface{}, error) {
+func checkAliasLoop(resolvedAliases []*yaml.Node, node *yaml.Node) ([]*yaml.Node, error) {
+	if slices.Contains(resolvedAliases, node) {
+		return nil, fmt.Errorf("Anchor %q value contains itself.", node.Alias.Anchor)
+	}
+	return append(resolvedAliases, node), nil
+}
+
+func (store Store) nodeToTreeValue(node *yaml.Node, commentsWereHandled bool, resolvedAliases []*yaml.Node) (interface{}, error) {
 	switch node.Kind {
 	case yaml.DocumentNode:
 		panic("documents should never be passed here")
@@ -88,7 +96,7 @@ func (store Store) nodeToTreeValue(node *yaml.Node, commentsWereHandled bool) (i
 		for _, item := range node.Content {
 			result = store.appendCommentToList(item.HeadComment, result)
 			result = store.appendInlineCommentToList(item.LineComment, result)
-			val, err := store.nodeToTreeValue(item, true)
+			val, err := store.nodeToTreeValue(item, true, resolvedAliases)
 			if err != nil {
 				return nil, err
 			}
@@ -101,18 +109,22 @@ func (store Store) nodeToTreeValue(node *yaml.Node, commentsWereHandled bool) (i
 		return result, nil
 	case yaml.MappingNode:
 		branch := make(sops.TreeBranch, 0)
-		return store.appendYamlNodeToTreeBranch(node, branch, commentsWereHandled)
+		return store.appendYamlNodeToTreeBranch(node, branch, commentsWereHandled, resolvedAliases)
 	case yaml.ScalarNode:
 		var result interface{}
 		node.Decode(&result)
 		return result, nil
 	case yaml.AliasNode:
-		return store.nodeToTreeValue(node.Alias, false)
+		newResolvedAliases, err := checkAliasLoop(resolvedAliases, node)
+		if err != nil {
+			return nil, err
+		}
+		return store.nodeToTreeValue(node.Alias, false, newResolvedAliases)
 	}
 	return nil, nil
 }
 
-func (store Store) appendYamlNodeToTreeBranch(node *yaml.Node, branch sops.TreeBranch, commentsWereHandled bool) (sops.TreeBranch, error) {
+func (store Store) appendYamlNodeToTreeBranch(node *yaml.Node, branch sops.TreeBranch, commentsWereHandled bool, resolvedAliases []*yaml.Node) (sops.TreeBranch, error) {
 	var err error
 	if !commentsWereHandled {
 		branch = store.appendCommentToMap(node.HeadComment, branch)
@@ -121,7 +133,7 @@ func (store Store) appendYamlNodeToTreeBranch(node *yaml.Node, branch sops.TreeB
 	switch node.Kind {
 	case yaml.DocumentNode:
 		for _, item := range node.Content {
-			branch, err = store.appendYamlNodeToTreeBranch(item, branch, false)
+			branch, err = store.appendYamlNodeToTreeBranch(item, branch, false, resolvedAliases)
 			if err != nil {
 				return nil, err
 			}
@@ -141,7 +153,7 @@ func (store Store) appendYamlNodeToTreeBranch(node *yaml.Node, branch sops.TreeB
 			}
 			var keyValue interface{}
 			key.Decode(&keyValue)
-			valueTV, err := store.nodeToTreeValue(value, handleValueComments)
+			valueTV, err := store.nodeToTreeValue(value, handleValueComments, resolvedAliases)
 			if err != nil {
 				return nil, err
 			}
@@ -161,7 +173,11 @@ func (store Store) appendYamlNodeToTreeBranch(node *yaml.Node, branch sops.TreeB
 		}
 		return nil, fmt.Errorf("YAML documents that are values are not supported")
 	case yaml.AliasNode:
-		branch, err = store.appendYamlNodeToTreeBranch(node.Alias, branch, false)
+		newResolvedAliases, err := checkAliasLoop(resolvedAliases, node)
+		if err != nil {
+			return nil, err
+		}
+		branch, err = store.appendYamlNodeToTreeBranch(node.Alias, branch, false, newResolvedAliases)
 		if err != nil {
 			// This should never happen since node.Alias was already successfully decoded before
 			return nil, err
@@ -175,7 +191,8 @@ func (store Store) appendYamlNodeToTreeBranch(node *yaml.Node, branch sops.TreeB
 
 func (store Store) yamlDocumentNodeToTreeBranch(in yaml.Node) (sops.TreeBranch, error) {
 	branch := make(sops.TreeBranch, 0)
-	return store.appendYamlNodeToTreeBranch(&in, branch, false)
+	resolvedAliases := make([]*yaml.Node, 0)
+	return store.appendYamlNodeToTreeBranch(&in, branch, false, resolvedAliases)
 }
 
 func (store *Store) addCommentsHead(node *yaml.Node, comments []string) []string {
