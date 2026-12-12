@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -184,7 +183,6 @@ func NewMasterKeyFromURI(uri string) (*MasterKey, error) {
 	}
 	u.Path = ""
 	return NewMasterKey(u.String(), enginePath, keyName), nil
-
 }
 
 // NewMasterKey creates a new MasterKey from a Vault address, Transit backend
@@ -226,6 +224,11 @@ func (key *MasterKey) Encrypt(dataKey []byte) error {
 // EncryptContext takes a SOPS data key, encrypts it with Vault Transit, and stores
 // the result in the EncryptedKey field.
 func (key *MasterKey) EncryptContext(ctx context.Context, dataKey []byte) error {
+	err := key.validate()
+	if err != nil {
+		return err
+	}
+
 	fullPath := key.encryptPath()
 
 	client, err := vaultClient(key.VaultAddress, key.token, key.httpClient)
@@ -278,6 +281,11 @@ func (key *MasterKey) Decrypt() ([]byte, error) {
 
 // DecryptContext decrypts the EncryptedKey field with Vault Transit and returns the result.
 func (key *MasterKey) DecryptContext(ctx context.Context) ([]byte, error) {
+	err := key.validate()
+	if err != nil {
+		return nil, err
+	}
+
 	fullPath := key.decryptPath()
 
 	client, err := vaultClient(key.VaultAddress, key.token, key.httpClient)
@@ -330,12 +338,47 @@ func (key *MasterKey) TypeToIdentifier() string {
 
 // encryptPath returns the path for Encrypt requests.
 func (key *MasterKey) encryptPath() string {
-	return path.Join(key.EnginePath, "encrypt", key.KeyName)
+	return key.EnginePath + "/encrypt/" + key.KeyName
 }
 
 // decryptPath returns the path for Decrypt requests.
 func (key *MasterKey) decryptPath() string {
-	return path.Join(key.EnginePath, "decrypt", key.KeyName)
+	return key.EnginePath + "/decrypt/" + key.KeyName
+}
+
+// getSegmentRE returns a regular expression that can be used to validate
+// one segment of EnginePath, and the whole of KeyName.
+func getSegmentRE() *regexp.Regexp {
+	return regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+}
+
+// validate checks whether VaultAddress, EnginePath, and KeyName can be used.
+func (key *MasterKey) validate() error {
+	// Check allowlist
+	allowlist, err := getAllowlist()
+	if err != nil {
+		return err
+	}
+	if !allowlist.Allows(key.VaultAddress) {
+		return fmt.Errorf("Allowlist does not allow %q", key.VaultAddress)
+	}
+
+	segmentRE := getSegmentRE()
+
+	// Check KeyName
+	if !segmentRE.Match([]byte(key.KeyName)) {
+		return fmt.Errorf("Invalid Vault key name: %q", key.KeyName)
+	}
+
+	// Check EnginePath
+	parts := strings.Split(key.EnginePath, "/")
+	for _, part := range parts {
+		if !segmentRE.Match([]byte(part)) {
+			return fmt.Errorf("Invalid Vault engine path: %q", key.EnginePath)
+		}
+	}
+
+	return nil
 }
 
 // encryptPayload returns the payload for an encrypt request of the dataKey.
@@ -397,14 +440,6 @@ func dataKeyFromSecret(secret *api.Secret) ([]byte, error) {
 func vaultClient(address, token string, hc *http.Client) (*api.Client, error) {
 	cfg := api.DefaultConfig()
 	cfg.Address = address
-
-	allowlist, err := getAllowlist()
-	if err != nil {
-		return nil, err
-	}
-	if !allowlist.Allows(address) {
-		return nil, fmt.Errorf("Allowlist does not allow %s", address)
-	}
 
 	if hc != nil {
 		cfg.HttpClient = hc
@@ -477,7 +512,15 @@ func engineAndKeyFromPath(fullPath string) (enginePath, keyName string, err erro
 	fullPath = strings.Trim(fullPath, "/")
 	dirs := strings.Split(fullPath, "/")
 
+	segmentRE := getSegmentRE()
+	for _, dir := range dirs {
+		if !segmentRE.Match([]byte(dir)) {
+			err = fmt.Errorf("Invalid Vault path: %q", fullPath)
+			return
+		}
+	}
+
 	keyName = dirs[len(dirs)-1]
-	enginePath = path.Join(dirs[1 : len(dirs)-2]...)
+	enginePath = strings.Join(dirs[1:len(dirs)-2], "/")
 	return
 }
