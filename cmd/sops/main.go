@@ -86,7 +86,7 @@ func main() {
 		},
 		cli.StringSliceFlag{
 			Name:   "keyservice",
-			Usage:  "Specify the key services to use in addition to the local one. Can be specified more than once. Syntax: protocol://address. Example: tcp://myserver.com:5000",
+			Usage:  "Specify the key services to use in addition to the local one. Can be specified more than once. Syntax: protocol://address. Example: unix:///home/myuser/sops.sock",
 			EnvVar: "SOPS_KEYSERVICE",
 		},
 	}
@@ -482,7 +482,7 @@ func main() {
 				},
 				cli.StringFlag{
 					Name:  "address, addr",
-					Usage: "address to listen on, e.g. '127.0.0.1:5000' or '/tmp/sops.sock'",
+					Usage: "address to listen on, e.g. '127.0.0.1:5000' or '/home/myuser/sops.sock'",
 					Value: "127.0.0.1:5000",
 				},
 				cli.BoolFlag{
