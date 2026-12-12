@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/fatih/color"
@@ -404,9 +405,10 @@ func RecoverDataKeyFromBuggyKMS(opts GenericDecryptOpts, tree *sops.Tree) []byte
 
 // Diff represents a key diff
 type Diff struct {
-	Common  []keys.MasterKey
-	Added   []keys.MasterKey
-	Removed []keys.MasterKey
+	Common       []keys.MasterKey
+	Added        []keys.MasterKey
+	Removed      []keys.MasterKey
+	OrderChanged bool
 }
 
 func max(a, b int) int {
@@ -416,8 +418,9 @@ func max(a, b int) int {
 	return b
 }
 
-// DiffKeyGroups returns the list of diffs found in two sops.keyGroup slices
-func DiffKeyGroups(ours, theirs []sops.KeyGroup) []Diff {
+// DiffKeyGroups compares key groups by position. If compareOrder is true, it
+// also reports order-only changes within each key type.
+func DiffKeyGroups(ours, theirs []sops.KeyGroup, compareOrder bool) []Diff {
 	var diffs []Diff
 	for i := 0; i < max(len(ours), len(theirs)); i++ {
 		var diff Diff
@@ -446,15 +449,61 @@ func DiffKeyGroups(ours, theirs []sops.KeyGroup) []Diff {
 				diff.Removed = append(diff.Removed, key)
 			}
 		}
+		if compareOrder && len(diff.Added) == 0 && len(diff.Removed) == 0 {
+			diff.OrderChanged = keyOrderChanged(ourGroup, theirGroup)
+		}
 		diffs = append(diffs, diff)
 	}
 	return diffs
+}
+
+// The stores serialize keys separately by type, so only within-type order is
+// meaningful.
+func keyOrderChanged(ours, theirs sops.KeyGroup) bool {
+	byType := func(group sops.KeyGroup) map[string][]string {
+		result := make(map[string][]string)
+		for _, key := range group {
+			kind := key.TypeToIdentifier()
+			result[kind] = append(result[kind], key.ToString())
+		}
+		return result
+	}
+	ourOrder, theirOrder := byType(ours), byType(theirs)
+	if len(ourOrder) != len(theirOrder) {
+		return false
+	}
+	changed := false
+	for kind, ourKeys := range ourOrder {
+		theirKeys := theirOrder[kind]
+		if len(ourKeys) != len(theirKeys) {
+			return false
+		}
+		if !slices.Equal(ourKeys, theirKeys) {
+			// The membership diff uses sets, so check multiplicity before
+			// calling a change involving duplicate keys a reorder.
+			counts := make(map[string]int, len(ourKeys))
+			for _, key := range ourKeys {
+				counts[key]++
+			}
+			for _, key := range theirKeys {
+				counts[key]--
+				if counts[key] < 0 {
+					return false
+				}
+			}
+			changed = true
+		}
+	}
+	return changed
 }
 
 // PrettyPrintDiffs prints a slice of Diff objects to stdout
 func PrettyPrintDiffs(diffs []Diff) {
 	for i, diff := range diffs {
 		color.New(color.Underline).Printf("Group %d\n", i+1)
+		if diff.OrderChanged {
+			fmt.Println("    Key order changed")
+		}
 		for _, c := range diff.Common {
 			fmt.Printf("    %s\n", c.ToString())
 		}

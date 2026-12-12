@@ -40,56 +40,6 @@ func testKey(recipient string) *age.MasterKey {
 	return &age.MasterKey{Recipient: recipient}
 }
 
-func TestKeyGroupsChanged(t *testing.T) {
-	first := testKey("age1first")
-	second := testKey("age1second")
-
-	tests := []struct {
-		name    string
-		current []sops.KeyGroup
-		desired []sops.KeyGroup
-		changed bool
-	}{
-		{
-			name:    "same order",
-			current: []sops.KeyGroup{{first, second}},
-			desired: []sops.KeyGroup{{testKey("age1first"), testKey("age1second")}},
-			changed: false,
-		},
-		{
-			name:    "key order changes",
-			current: []sops.KeyGroup{{first, second}},
-			desired: []sops.KeyGroup{{testKey("age1second"), testKey("age1first")}},
-			changed: true,
-		},
-		{
-			name:    "group order changes",
-			current: []sops.KeyGroup{{first}, {second}},
-			desired: []sops.KeyGroup{{testKey("age1second")}, {testKey("age1first")}},
-			changed: true,
-		},
-		{
-			name:    "different type ordering is not persisted",
-			current: []sops.KeyGroup{{&pgp.MasterKey{Fingerprint: "fingerprint"}, first}},
-			desired: []sops.KeyGroup{{first, &pgp.MasterKey{Fingerprint: "fingerprint"}}},
-		},
-		{
-			name:    "key added",
-			current: []sops.KeyGroup{{first}},
-			desired: []sops.KeyGroup{{testKey("age1first"), testKey("age1second")}},
-			changed: true,
-		},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			if got := keyGroupsChanged(test.current, test.desired); got != test.changed {
-				t.Fatalf("keyGroupsChanged() = %v, want %v", got, test.changed)
-			}
-		})
-	}
-}
-
 func TestUpdateKeysReordersAgeRecipients(t *testing.T) {
 	first, err := agecrypto.GenerateX25519Identity()
 	require.NoError(t, err)
@@ -117,7 +67,15 @@ func TestUpdateKeysReordersAgeRecipients(t *testing.T) {
 	require.NoError(t, os.WriteFile(input, before, 0600))
 	rule := fmt.Sprintf("creation_rules:\n  - age: %s,%s\n", second.Recipient(), first.Recipient())
 	require.NoError(t, os.WriteFile(configuration, []byte(rule), 0600))
-	opts := Opts{InputPath: input, ConfigPath: configuration, KeyServices: services}
+	opts := Opts{InputPath: input, ConfigPath: configuration}
+	// Without --reorder, changing only the order does not even need a key service.
+	require.NoError(t, UpdateKeys(opts))
+	unchanged, err := os.ReadFile(input)
+	require.NoError(t, err)
+	require.Equal(t, before, unchanged)
+
+	opts.Reorder = true
+	opts.KeyServices = services
 	require.NoError(t, UpdateKeys(opts))
 	after, err := os.ReadFile(input)
 	require.NoError(t, err)
@@ -135,6 +93,16 @@ func TestUpdateKeysReordersAgeRecipients(t *testing.T) {
 	again, err := os.ReadFile(input)
 	require.NoError(t, err)
 	require.Equal(t, after, again)
+
+	// Removing a recipient still updates the file without opting into reordering.
+	opts.Reorder = false
+	rule = fmt.Sprintf("creation_rules:\n  - age: %s\n", second.Recipient())
+	require.NoError(t, os.WriteFile(configuration, []byte(rule), 0600))
+	require.NoError(t, UpdateKeys(opts))
+	loadedTree, err := common.LoadEncryptedFile(store, input)
+	require.NoError(t, err)
+	require.Len(t, loadedTree.Metadata.KeyGroups[0], 1)
+	require.Equal(t, second.Recipient().String(), loadedTree.Metadata.KeyGroups[0][0].ToString())
 }
 
 func TestUpdateKeysMixedTypesAlreadyCurrent(t *testing.T) {
@@ -156,7 +124,7 @@ func TestUpdateKeysMixedTypesAlreadyCurrent(t *testing.T) {
 	rule := fmt.Sprintf("creation_rules:\n  - key_groups:\n      - age: [%s]\n        pgp: [0123456789012345678901234567890123456789]\n", identity.Recipient())
 	require.NoError(t, os.WriteFile(configuration, []byte(rule), 0600))
 	// No key service: the unchanged file must not require decryption.
-	require.NoError(t, UpdateKeys(Opts{InputPath: input, ConfigPath: configuration}))
+	require.NoError(t, UpdateKeys(Opts{InputPath: input, ConfigPath: configuration, Reorder: true}))
 	after, err := os.ReadFile(input)
 	require.NoError(t, err)
 	require.Equal(t, before, after)
