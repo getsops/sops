@@ -2,6 +2,7 @@ package aes
 
 import (
 	"bytes"
+	"crypto/fips140"
 	"crypto/rand"
 	"reflect"
 	"strings"
@@ -18,12 +19,32 @@ func TestDecrypt(t *testing.T) {
 	key := []byte(strings.Repeat("f", 32))
 	message := `ENC[AES256_GCM,data:oYyi,iv:MyIDYbT718JRr11QtBkcj3Dwm4k1aCGZBVeZf0EyV8o=,tag:t5z2Z023Up0kxwCgw1gNxg==,type:str]`
 	decryption, err := NewCipher().Decrypt(message, key, "bar:")
+	if fips140.Enforced() {
+		assert.Error(t, err)
+		return
+	}
 	if err != nil {
 		t.Errorf("%s", err)
 	}
 	if decryption != expected {
 		t.Errorf("Decrypt(\"%s\", \"%s\") == \"%s\", expected %s", message, key, decryption, expected)
 	}
+}
+
+func TestDecryptFIPS12ByteIV(t *testing.T) {
+	key := []byte(strings.Repeat("f", 32))
+	ciphertext, err := NewCipher().Encrypt("foo", key, "bar:")
+	assert.NoError(t, err)
+	ev, err := parse(ciphertext)
+	assert.NoError(t, err)
+	if fips140.Enabled() {
+		assert.Len(t, ev.iv, fipsNonceSize)
+	} else {
+		assert.Len(t, ev.iv, nonceSize)
+	}
+	decryption, err := NewCipher().Decrypt(ciphertext, key, "bar:")
+	assert.NoError(t, err)
+	assert.Equal(t, "foo", decryption)
 }
 
 func TestDecryptInvalidAad(t *testing.T) {

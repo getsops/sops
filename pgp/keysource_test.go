@@ -3,25 +3,18 @@ package pgp
 import (
 	"bytes"
 	"context"
-	"io"
 	"os"
-	"os/user"
-	"path/filepath"
 	"strings"
 	"testing"
 	"testing/quick"
 	"time"
 
-	"github.com/ProtonMail/go-crypto/openpgp"
-	"github.com/ProtonMail/go-crypto/openpgp/armor"
 	"github.com/stretchr/testify/assert"
 )
 
 var (
 	mockPublicKey   = "testdata/public.gpg"
 	mockPrivateKey  = "testdata/private.gpg"
-	mockPubRing     = "testdata/ring/pubring.gpg"
-	mockSecRing     = "testdata/ring/secring.gpg"
 	mockFingerprint = "B59DAF469E8C948138901A649732075EA221A7EA"
 )
 
@@ -190,16 +183,6 @@ func TestSecRing_ApplyToMasterKey(t *testing.T) {
 }
 
 func TestMasterKey_Encrypt(t *testing.T) {
-	t.Run("with OpenPGP", func(t *testing.T) {
-		key := NewMasterKeyFromFingerprint(mockFingerprint)
-		PubRing(mockPubRing).ApplyToMasterKey(key)
-
-		data := []byte("oh no, my darkest secret")
-		assert.NoError(t, key.Encrypt(data))
-		assert.NotEqual(t, data, key.EncryptedKey)
-		// Detailed testing is done by TestMasterKey_encryptWithOpenPGP
-	})
-
 	t.Run("with GnuPG", func(t *testing.T) {
 		gnuPGHome, err := NewGnuPGHome()
 		assert.NoError(t, err)
@@ -218,55 +201,19 @@ func TestMasterKey_Encrypt(t *testing.T) {
 	})
 
 	t.Run("with error", func(t *testing.T) {
+		gnuPGHome, err := NewGnuPGHome()
+		assert.NoError(t, err)
+		t.Cleanup(func() {
+			_ = os.RemoveAll(gnuPGHome.String())
+		})
+
 		key := NewMasterKeyFromFingerprint(mockFingerprint)
+		gnuPGHome.ApplyToMasterKey(key)
 
 		data := []byte("oh no, my darkest secret")
-		err := key.Encrypt(data)
+		err = key.Encrypt(data)
 		assert.Error(t, err)
 		assert.ErrorContains(t, err, "GnuPG binary error")
-		assert.ErrorContains(t, err, "github.com/ProtonMail/go-crypto/openpgp error")
-	})
-
-	t.Run("with OpenPGP disabled", func(t *testing.T) {
-		key := NewMasterKeyFromFingerprint(mockFingerprint)
-		DisableOpenPGP{}.ApplyToMasterKey(key)
-
-		data := []byte("oh no, my darkest secret")
-		err := key.Encrypt(data)
-		assert.Error(t, err)
-		assert.ErrorContains(t, err, "GnuPG binary error")
-		assert.NotContains(t, err.Error(), "github.com/ProtonMail/go-crypto/openpgp error")
-	})
-}
-
-func TestMasterKey_encryptWithOpenPGP(t *testing.T) {
-	t.Run("encrypt", func(t *testing.T) {
-		key := NewMasterKeyFromFingerprint(mockFingerprint)
-		PubRing(mockPubRing).ApplyToMasterKey(key)
-
-		data := []byte("oh no, my darkest secret")
-		assert.NoError(t, key.encryptWithOpenPGP(data))
-
-		assert.NotEmpty(t, key.EncryptedKey)
-		assert.NotEqual(t, data, key.EncryptedKey)
-
-		secRing, err := loadRing(mockSecRing)
-		assert.NoError(t, err)
-		block, err := armor.Decode(strings.NewReader(key.EncryptedKey))
-		assert.NoError(t, err)
-		md, err := openpgp.ReadMessage(block.Body, secRing, nil, nil)
-		assert.NoError(t, err)
-		b, err := io.ReadAll(md.UnverifiedBody)
-		assert.NoError(t, err)
-
-		assert.Equal(t, data, b)
-	})
-
-	t.Run("invalid fingerprint error", func(t *testing.T) {
-		key := NewMasterKeyFromFingerprint("invalid")
-		err := key.encryptWithOpenPGP([]byte("invalid"))
-		assert.Error(t, err)
-		assert.ErrorContains(t, err, "key with fingerprint 'invalid' is not available in keyring")
 	})
 }
 
@@ -360,17 +307,6 @@ func TestMasterKey_Decrypt(t *testing.T) {
 	assert.NotEqualValues(t, data, encryptedData)
 
 	// Actual tests
-	t.Run("with OpenPGP", func(t *testing.T) {
-		key := NewMasterKeyFromFingerprint(mockFingerprint)
-		key.EncryptedKey = encryptedData
-		SecRing(mockSecRing).ApplyToMasterKey(key)
-
-		got, err := key.Decrypt()
-		assert.NoError(t, err)
-		assert.Equal(t, data, got)
-		// Detailed testing is done by TestMasterKey_decryptWithOpenPGP
-	})
-
 	t.Run("with GnuPG", func(t *testing.T) {
 		gnuPGHome, err := NewGnuPGHome()
 		assert.NoError(t, err)
@@ -390,75 +326,20 @@ func TestMasterKey_Decrypt(t *testing.T) {
 	})
 
 	t.Run("with error", func(t *testing.T) {
-		key := NewMasterKeyFromFingerprint(mockFingerprint)
-		key.EncryptedKey = encryptedData
-
-		data, err := key.Decrypt()
-		assert.Error(t, err)
-		assert.Nil(t, data)
-		assert.ErrorContains(t, err, "GnuPG binary error")
-		assert.ErrorContains(t, err, "github.com/ProtonMail/go-crypto/openpgp error")
-	})
-
-	t.Run("with OpenPGP disabled", func(t *testing.T) {
-		key := NewMasterKeyFromFingerprint(mockFingerprint)
-		key.EncryptedKey = encryptedData
-		DisableOpenPGP{}.ApplyToMasterKey(key)
-
-		data, err := key.Decrypt()
-		assert.Error(t, err)
-		assert.Nil(t, data)
-		assert.ErrorContains(t, err, "GnuPG binary error")
-		assert.NotContains(t, err.Error(), "github.com/ProtonMail/go-crypto/openpgp error")
-	})
-}
-
-func TestMasterKey_decryptWithOpenPGP(t *testing.T) {
-	t.Run("decrypt", func(t *testing.T) {
 		gnuPGHome, err := NewGnuPGHome()
 		assert.NoError(t, err)
 		t.Cleanup(func() {
 			_ = os.RemoveAll(gnuPGHome.String())
 		})
-		assert.NoError(t, gnuPGHome.ImportFile(mockPrivateKey))
-
-		fingerprint := shortenFingerprint(mockFingerprint)
-
-		data := []byte("this data is absolutely top secret")
-		stdout, stderr, err := gpgExec(context.Background(), gnuPGHome.String(), []string{
-			"--no-default-recipient",
-			"--yes",
-			"--encrypt",
-			"-a",
-			"-r",
-			fingerprint,
-			"--trusted-key",
-			fingerprint,
-			"--no-encrypt-to",
-		}, bytes.NewReader(data))
-		assert.Nil(t, err)
-		assert.NoErrorf(t, gnuPGHome.ImportFile(mockPrivateKey), stderr.String())
-
-		encryptedData := stdout.String()
-		assert.NotEqualValues(t, data, encryptedData)
 
 		key := NewMasterKeyFromFingerprint(mockFingerprint)
-		SecRing(mockSecRing).ApplyToMasterKey(key)
 		key.EncryptedKey = encryptedData
+		gnuPGHome.ApplyToMasterKey(key)
 
-		got, err := key.decryptWithOpenPGP()
-		assert.NoError(t, err)
-		assert.Equal(t, data, got)
-	})
-
-	t.Run("invalid data error", func(t *testing.T) {
-		key := NewMasterKeyFromFingerprint(mockFingerprint)
-		key.EncryptedKey = "absolute invalid"
-		SecRing(mockSecRing).ApplyToMasterKey(key)
-		got, err := key.decryptWithOpenPGP()
+		data, err := key.Decrypt()
 		assert.Error(t, err)
-		assert.ErrorContains(t, err, "armor decoding failed: EOF")
-		assert.Nil(t, got)
+		assert.Nil(t, data)
+		assert.ErrorContains(t, err, "GnuPG binary error")
 	})
 }
 
@@ -553,122 +434,6 @@ func TestMasterKey_ToMap(t *testing.T) {
 	}, key.ToMap())
 }
 
-func TestMasterKey_retrievePubKey(t *testing.T) {
-	t.Run("existing fingerprint", func(t *testing.T) {
-		key := NewMasterKeyFromFingerprint(mockFingerprint)
-		PubRing(mockPubRing).ApplyToMasterKey(key)
-
-		got, err := key.retrievePubKey()
-		assert.NoError(t, err)
-		assert.NotEmpty(t, got)
-	})
-
-	t.Run("non-existing fingerprint", func(t *testing.T) {
-		key := NewMasterKeyFromFingerprint("invalid")
-		PubRing(mockPubRing).ApplyToMasterKey(key)
-
-		got, err := key.retrievePubKey()
-		assert.Error(t, err)
-		assert.Empty(t, got)
-	})
-}
-
-func TestMasterKey_getPubRing(t *testing.T) {
-	t.Run("default pub ring", func(t *testing.T) {
-		key := NewMasterKeyFromFingerprint(mockFingerprint)
-		key.gnuPGHomeDir = "testdata/ring"
-
-		got, err := key.getPubRing()
-		assert.NoError(t, err)
-		assert.NotEmpty(t, got)
-	})
-
-	t.Run("key pub ring", func(t *testing.T) {
-		key := NewMasterKeyFromFingerprint(mockFingerprint)
-		PubRing(mockPubRing).ApplyToMasterKey(key)
-
-		got, err := key.getPubRing()
-		assert.NoError(t, err)
-		assert.NotEmpty(t, got)
-	})
-
-	t.Run("no pub ring", func(t *testing.T) {
-		tmpDir := t.TempDir()
-
-		key := NewMasterKeyFromFingerprint(mockFingerprint)
-		key.gnuPGHomeDir = tmpDir
-
-		got, err := key.getPubRing()
-		assert.Error(t, err)
-		assert.Empty(t, got)
-	})
-}
-
-func TestMasterKey_getSecRing(t *testing.T) {
-	t.Run("default sec ring", func(t *testing.T) {
-		key := NewMasterKeyFromFingerprint(mockFingerprint)
-		key.gnuPGHomeDir = "testdata/ring"
-
-		got, err := key.getSecRing()
-		assert.NoError(t, err)
-		assert.NotEmpty(t, got)
-	})
-
-	t.Run("key sec ring", func(t *testing.T) {
-		key := NewMasterKeyFromFingerprint(mockFingerprint)
-		SecRing(mockSecRing).ApplyToMasterKey(key)
-
-		got, err := key.getSecRing()
-		assert.NoError(t, err)
-		assert.NotEmpty(t, got)
-	})
-
-	t.Run("pub ring fallback", func(t *testing.T) {
-		key := NewMasterKeyFromFingerprint(mockFingerprint)
-		PubRing(mockSecRing).ApplyToMasterKey(key)
-
-		got, err := key.getSecRing()
-		assert.NoError(t, err)
-		assert.NotEmpty(t, got)
-	})
-}
-
-func Test_fingerprintIndex(t *testing.T) {
-	r, err := loadRing(mockPubRing)
-	assert.NoError(t, err)
-
-	got := fingerprintIndex(r)
-	assert.Len(t, got, 1)
-	_, ok := got[mockFingerprint]
-	assert.True(t, ok)
-}
-
-func Test_loadRing(t *testing.T) {
-	t.Run("pub ring", func(t *testing.T) {
-		r, err := loadRing(mockPubRing)
-		assert.NoError(t, err)
-		assert.Len(t, r, 1)
-	})
-
-	t.Run("sec ring", func(t *testing.T) {
-		r, err := loadRing(mockSecRing)
-		assert.NoError(t, err)
-		assert.Len(t, r, 1)
-	})
-
-	t.Run("read error", func(t *testing.T) {
-		r, err := loadRing(mockPublicKey)
-		assert.Error(t, err)
-		assert.Nil(t, r)
-	})
-
-	t.Run("not found error", func(t *testing.T) {
-		r, err := loadRing("/an/absolute/invalid/path")
-		assert.Error(t, err)
-		assert.Nil(t, r)
-	})
-}
-
 func Test_gpgBinary(t *testing.T) {
 	assert.Equal(t, "gpg", gpgBinary())
 
@@ -679,23 +444,6 @@ func Test_gpgBinary(t *testing.T) {
 	overwrite = "not_abs_path"
 	t.Setenv(SopsGpgExecEnv, overwrite)
 	assert.Equal(t, overwrite, gpgBinary())
-}
-
-func Test_gnuPGHome(t *testing.T) {
-	t.Setenv("GNUPGHOME", "")
-	usr, err := user.Current()
-	if err == nil {
-		assert.Equal(t, filepath.Join(usr.HomeDir, ".gnupg"), gnuPGHome(""))
-	} else {
-		assert.Equal(t, filepath.Join(os.Getenv("HOME"), ".gnupg"), gnuPGHome(""))
-	}
-
-	gnupgHome := "/overwrite/home"
-	t.Setenv("GNUPGHOME", gnupgHome)
-	assert.Equal(t, gnupgHome, gnuPGHome(""))
-
-	customP := "/home/dir/overwrite"
-	assert.Equal(t, customP, gnuPGHome(customP))
 }
 
 func Test_shortenFingerprint(t *testing.T) {
