@@ -23,11 +23,11 @@ This configuration is quite sophisticated, and ensures at least the following:
 - The release includes multiple packages in Debian and RPM formats.
 - For every binary, a corresponding SBOM is generated and published.
 - For all binaries, a checksum file is generated and signed using
-  [Cosign](https://docs.sigstore.dev/cosign/overview/) with GitHub OIDC.
+  [Cosign](https://docs.sigstore.dev/cosign/signing/overview/) with GitHub OIDC.
 - Both Debian and Alpine Docker multi-arch images are built and pushed to GitHub
   Container Registry and Quay.io.
 - The container images are signed using
-  [Cosign](https://docs.sigstore.dev/cosign/overview/) with GitHub OIDC.
+  [Cosign](https://docs.sigstore.dev/cosign/signing/overview/) with GitHub OIDC.
 - [SLSA provenance](https://slsa.dev/provenance/v0.2) metadata is generated for
   release artifacts and container images.
 
@@ -40,8 +40,8 @@ This configuration is quite sophisticated, and ensures at least the following:
 - [ ] Create a pull request to update the [`CHANGELOG.md`](../CHANGELOG.md)
   file. This should include a summary of all changes since the last release,
   including references to any relevant pull requests.
-- [ ] In this same pull request, update the version number in `version/version.go`
-  to the new version number.
+- [ ] In this same pull request, update the version number in
+  `version/version.go` to the new version number.
 - [ ] Get approval for the pull request from at least one other maintainer, and
   merge it into `main`.
 - [ ] Ensure CI passes on the `main` branch.
@@ -74,4 +74,5 @@ This configuration is quite sophisticated, and ensures at least the following:
 - [ ] Ensure the release is built successfully on GitHub Actions. This will
   automatically create a release on GitHub.
 - [ ] In [the getsops/docs repository](https://github.com/getsops/docs/),
-  merge `main` into `stable` and push `stable` to update [getsops.io](https://getsops.io/).
+  merge `main` into `stable` and push `stable` to update
+  [getsops.io](https://getsops.io/).
