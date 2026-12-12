@@ -18,7 +18,7 @@ import (
 	"github.com/mitchellh/go-homedir"
 	"github.com/sirupsen/logrus"
 
-	"github.com/getsops/sops/v3/fsio"
+	"github.com/getsops/sops/v3/cache"
 	"github.com/getsops/sops/v3/logging"
 )
 
@@ -440,7 +440,7 @@ func userVaultToken() (string, error) {
 	}
 	tokenPath := filepath.Join(homePath, defaultTokenFile)
 
-	b, err := fsio.Read(tokenPath)
+	b, err := cache.ReadFile(tokenPath)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return "", nil

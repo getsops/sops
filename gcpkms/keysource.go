@@ -16,7 +16,7 @@ import (
 	"google.golang.org/api/option"
 	"google.golang.org/grpc"
 
-	"github.com/getsops/sops/v3/fsio"
+	"github.com/getsops/sops/v3/cache"
 	"github.com/getsops/sops/v3/logging"
 )
 
@@ -359,7 +359,7 @@ func (key *MasterKey) newKMSClient(ctx context.Context) (*kms.KeyManagementClien
 func getGoogleCredentials() ([]byte, error) {
 	if defaultCredentials, ok := os.LookupEnv(SopsGoogleCredentialsEnv); ok && len(defaultCredentials) > 0 {
 		if _, err := os.Stat(defaultCredentials); err == nil {
-			return fsio.Read(defaultCredentials)
+			return cache.ReadFile(defaultCredentials)
 		}
 		return []byte(defaultCredentials), nil
 	}

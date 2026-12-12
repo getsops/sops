@@ -1,6 +1,6 @@
 //go:build !windows
 
-package fsio
+package cache
 
 import (
 	"bytes"
@@ -15,7 +15,41 @@ import (
 	"time"
 )
 
+func TestDisabledSkipsStreamCache(t *testing.T) {
+	Disable()
+
+	tempDir := t.TempDir()
+	fifoPath := filepath.Join(tempDir, "disabled_fifo")
+	if err := syscall.Mkfifo(fifoPath, 0o600); err != nil {
+		t.Fatalf("failed to create named pipe: %v", err)
+	}
+
+	content := []byte("uncached stream secret")
+	go func() {
+		f, err := os.OpenFile(fifoPath, os.O_WRONLY, 0)
+		if err != nil {
+			return
+		}
+		defer f.Close()
+		_, _ = f.Write(content)
+	}()
+
+	b, err := ReadFile(fifoPath)
+	if err != nil {
+		t.Fatalf("ReadFile failed: %v", err)
+	}
+	if !bytes.Equal(b, content) {
+		t.Errorf("expected %q, got %q", content, b)
+	}
+	if _, ok := fileStreamCache.Load(fifoPath); ok {
+		t.Error("expected stream NOT to be cached when cache is disabled")
+	}
+}
+
 func TestReadStreamFile(t *testing.T) {
+	Enable()
+	t.Cleanup(Disable)
+
 	tempDir := t.TempDir()
 	fifoPath := filepath.Join(tempDir, "test_fifo")
 
@@ -35,9 +69,9 @@ func TestReadStreamFile(t *testing.T) {
 		_, _ = f.Write(content)
 	}()
 
-	b1, err := Read(fifoPath)
+	b1, err := ReadFile(fifoPath)
 	if err != nil {
-		t.Fatalf("first Read failed: %v", err)
+		t.Fatalf("first ReadFile failed: %v", err)
 	}
 	if !bytes.Equal(b1, content) {
 		t.Errorf("expected %q, got %q", content, b1)
@@ -47,17 +81,17 @@ func TestReadStreamFile(t *testing.T) {
 		t.Error("expected stream file to be cached, but it was not")
 	}
 
-	b2, err := Read(fifoPath)
+	b2, err := ReadFile(fifoPath)
 	if err != nil {
-		t.Fatalf("second Read failed: %v", err)
+		t.Fatalf("second ReadFile failed: %v", err)
 	}
 	if !bytes.Equal(b2, content) {
 		t.Errorf("expected cached %q, got %q", content, b2)
 	}
 
-	r, err := Open(fifoPath)
+	r, err := OpenFile(fifoPath)
 	if err != nil {
-		t.Fatalf("Open failed: %v", err)
+		t.Fatalf("OpenFile failed: %v", err)
 	}
 	defer r.Close()
 	b3, err := io.ReadAll(r)
@@ -68,17 +102,14 @@ func TestReadStreamFile(t *testing.T) {
 		t.Errorf("expected read cached %q, got %q", content, b3)
 	}
 
-	// Get the cache entry before clearing to verify it gets zeroed
 	entryVal, ok := fileStreamCache.Load(fifoPath)
 	if !ok {
 		t.Fatal("expected entry to be in cache")
 	}
 	entry := entryVal.(*cacheEntry)
 
-	// Clear cache and check that bytes are zeroed
-	ClearCache()
+	Clear()
 
-	// The cached slice should be zeroed
 	entry.mu.RLock()
 	for i, b := range entry.data {
 		if b != 0 {
@@ -93,6 +124,9 @@ func TestReadStreamFile(t *testing.T) {
 }
 
 func TestConcurrentReadAndClear(t *testing.T) {
+	Enable()
+	t.Cleanup(Disable)
+
 	tempDir := t.TempDir()
 	fifoPath := filepath.Join(tempDir, "concurrent_fifo")
 
@@ -118,7 +152,7 @@ func TestConcurrentReadAndClear(t *testing.T) {
 		}
 	}()
 
-	_, err = Read(fifoPath)
+	_, err = ReadFile(fifoPath)
 	if err != nil {
 		t.Fatalf("initial read failed: %v", err)
 	}
@@ -126,21 +160,20 @@ func TestConcurrentReadAndClear(t *testing.T) {
 	done := make(chan bool)
 	go func() {
 		for range 100 {
-			ClearCache()
-			_, _ = Read(fifoPath)
+			Clear()
+			_, _ = ReadFile(fifoPath)
 		}
 		done <- true
 	}()
 
 	go func() {
 		for range 100 {
-			b, err := Read(fifoPath)
+			b, err := ReadFile(fifoPath)
 			if err != nil {
-				t.Errorf("Read failed: %v", err)
+				t.Errorf("ReadFile failed: %v", err)
 				continue
 			}
-			if len(b) == 0 || bytes.Contains(b, []byte{0}) ||
-				len(bytes.ReplaceAll(b, []byte("secret_value"), nil)) != 0 {
+			if len(b) == 0 || bytes.Contains(b, []byte{0}) || len(bytes.ReplaceAll(b, []byte("secret_value"), nil)) != 0 {
 				t.Errorf("unexpected content from FIFO: %q", b)
 			}
 		}
@@ -158,6 +191,9 @@ func TestConcurrentReadAndClear(t *testing.T) {
 }
 
 func TestAnonymousPipe(t *testing.T) {
+	Enable()
+	t.Cleanup(Disable)
+
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatalf("failed to create pipe: %v", err)
@@ -173,9 +209,9 @@ func TestAnonymousPipe(t *testing.T) {
 		_, _ = w.Write(content)
 	}()
 
-	rCloser1, err := Open(path)
+	rCloser1, err := OpenFile(path)
 	if err != nil {
-		t.Fatalf("first Open failed: %v", err)
+		t.Fatalf("first OpenFile failed: %v", err)
 	}
 	b1, err := io.ReadAll(rCloser1)
 	rCloser1.Close()
@@ -190,9 +226,9 @@ func TestAnonymousPipe(t *testing.T) {
 		t.Error("expected anonymous pipe to be cached, but it was not")
 	}
 
-	rCloser2, err := Open(path)
+	rCloser2, err := OpenFile(path)
 	if err != nil {
-		t.Fatalf("second Open failed: %v", err)
+		t.Fatalf("second OpenFile failed: %v", err)
 	}
 	b2, err := io.ReadAll(rCloser2)
 	rCloser2.Close()
@@ -202,11 +238,12 @@ func TestAnonymousPipe(t *testing.T) {
 	if !bytes.Equal(b2, content) {
 		t.Errorf("expected cached %q, got %q", content, b2)
 	}
-
-	ClearCache()
 }
 
 func TestConcurrentReads(t *testing.T) {
+	Enable()
+	t.Cleanup(Disable)
+
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatalf("failed to create pipe: %v", err)
@@ -230,9 +267,9 @@ func TestConcurrentReads(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			b, err := Read(path)
+			b, err := ReadFile(path)
 			if err != nil {
-				t.Errorf("Read failed: %v", err)
+				t.Errorf("ReadFile failed: %v", err)
 				return
 			}
 			if !bytes.Equal(b, content) {
@@ -243,10 +280,12 @@ func TestConcurrentReads(t *testing.T) {
 
 	close(start)
 	wg.Wait()
-	ClearCache()
 }
 
 func TestReadCanonicalization(t *testing.T) {
+	Enable()
+	t.Cleanup(Disable)
+
 	tempDir := t.TempDir()
 	fifoPath := filepath.Join(tempDir, "canonical_fifo")
 
@@ -269,17 +308,17 @@ func TestReadCanonicalization(t *testing.T) {
 	absPath := filepath.Join(tempDir, "canonical_fifo")
 	altPath := filepath.Join(tempDir, "..", filepath.Base(tempDir), "canonical_fifo")
 
-	b1, err := Read(altPath)
+	b1, err := ReadFile(altPath)
 	if err != nil {
-		t.Fatalf("first Read with altPath failed: %v", err)
+		t.Fatalf("first ReadFile with altPath failed: %v", err)
 	}
 	if !bytes.Equal(b1, content) {
 		t.Errorf("expected %q, got %q", content, b1)
 	}
 
-	b2, err := Read(absPath)
+	b2, err := ReadFile(absPath)
 	if err != nil {
-		t.Fatalf("second Read with absPath failed: %v", err)
+		t.Fatalf("second ReadFile with absPath failed: %v", err)
 	}
 	if !bytes.Equal(b2, content) {
 		t.Errorf("expected cached %q, got %q", content, b2)
@@ -288,11 +327,12 @@ func TestReadCanonicalization(t *testing.T) {
 	if _, ok := fileStreamCache.Load(absPath); !ok {
 		t.Errorf("expected stream to be cached under absolute path %q, but it was not", absPath)
 	}
-
-	ClearCache()
 }
 
 func TestSymlinkedStream(t *testing.T) {
+	Enable()
+	t.Cleanup(Disable)
+
 	tempDir := t.TempDir()
 	fifoPath := filepath.Join(tempDir, "target_fifo")
 	if err := syscall.Mkfifo(fifoPath, 0o600); err != nil {
@@ -318,27 +358,27 @@ func TestSymlinkedStream(t *testing.T) {
 		_, _ = f.Write(content)
 	}()
 
-	b1, err := Read(link1)
+	b1, err := ReadFile(link1)
 	if err != nil {
-		t.Fatalf("first Read via link1 failed: %v", err)
+		t.Fatalf("first ReadFile via link1 failed: %v", err)
 	}
 	if !bytes.Equal(b1, content) {
 		t.Errorf("expected %q, got %q", content, b1)
 	}
 
-	// Second read via a different symlink should hit the same cache entry.
-	b2, err := Read(link2)
+	b2, err := ReadFile(link2)
 	if err != nil {
-		t.Fatalf("second Read via link2 failed: %v", err)
+		t.Fatalf("second ReadFile via link2 failed: %v", err)
 	}
 	if !bytes.Equal(b2, content) {
 		t.Errorf("expected cached %q, got %q", content, b2)
 	}
-
-	ClearCache()
 }
 
 func TestReadStreamTooLarge(t *testing.T) {
+	Enable()
+	t.Cleanup(Disable)
+
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatalf("failed to create pipe: %v", err)
@@ -359,7 +399,7 @@ func TestReadStreamTooLarge(t *testing.T) {
 		}
 	}()
 
-	_, err = Read(path)
+	_, err = ReadFile(path)
 	if !errors.Is(err, ErrStreamTooLarge) {
 		t.Fatalf("expected ErrStreamTooLarge, got %v", err)
 	}
@@ -367,15 +407,14 @@ func TestReadStreamTooLarge(t *testing.T) {
 	if _, ok := fileStreamCache.Load(path); ok {
 		t.Error("expected oversized stream NOT to remain in cache")
 	}
-
-	ClearCache()
 }
 
 func TestCacheTTLExpiration(t *testing.T) {
-	SetCacheTTL(50 * time.Millisecond)
+	Enable()
+	SetTTL(50 * time.Millisecond)
 	t.Cleanup(func() {
-		SetCacheTTL(defaultCacheTTL)
-		ClearCache()
+		SetTTL(defaultCacheTTL)
+		Disable()
 	})
 
 	tempDir := t.TempDir()
@@ -394,9 +433,9 @@ func TestCacheTTLExpiration(t *testing.T) {
 		_, _ = f.Write(content)
 	}()
 
-	b, err := Read(fifoPath)
+	b, err := ReadFile(fifoPath)
 	if err != nil {
-		t.Fatalf("Read failed: %v", err)
+		t.Fatalf("ReadFile failed: %v", err)
 	}
 	if !bytes.Equal(b, content) {
 		t.Errorf("expected %q, got %q", content, b)
@@ -430,6 +469,9 @@ func TestCacheTTLExpiration(t *testing.T) {
 }
 
 func TestReusedStreamPath(t *testing.T) {
+	Enable()
+	t.Cleanup(Disable)
+
 	tempDir := t.TempDir()
 	path := filepath.Join(tempDir, "reused_path")
 
@@ -446,15 +488,14 @@ func TestReusedStreamPath(t *testing.T) {
 		_, _ = f.Write(first)
 	}()
 
-	b1, err := Read(path)
+	b1, err := ReadFile(path)
 	if err != nil {
-		t.Fatalf("first Read failed: %v", err)
+		t.Fatalf("first ReadFile failed: %v", err)
 	}
 	if !bytes.Equal(b1, first) {
 		t.Fatalf("expected %q, got %q", first, b1)
 	}
 
-	// Replace the FIFO at the same path with a new FIFO (new inode).
 	if err := os.Remove(path); err != nil {
 		t.Fatalf("failed to remove first FIFO: %v", err)
 	}
@@ -471,15 +512,14 @@ func TestReusedStreamPath(t *testing.T) {
 		_, _ = f.Write(second)
 	}()
 
-	b2, err := Read(path)
+	b2, err := ReadFile(path)
 	if err != nil {
-		t.Fatalf("second Read failed: %v", err)
+		t.Fatalf("second ReadFile failed: %v", err)
 	}
 	if !bytes.Equal(b2, second) {
 		t.Fatalf("expected %q after FIFO replacement, got %q", second, b2)
 	}
 
-	// Replace the FIFO with a regular file at the same path.
 	if err := os.Remove(path); err != nil {
 		t.Fatalf("failed to remove second FIFO: %v", err)
 	}
@@ -488,9 +528,9 @@ func TestReusedStreamPath(t *testing.T) {
 		t.Fatalf("failed to write regular file: %v", err)
 	}
 
-	b3, err := Read(path)
+	b3, err := ReadFile(path)
 	if err != nil {
-		t.Fatalf("third Read (regular file) failed: %v", err)
+		t.Fatalf("third ReadFile (regular file) failed: %v", err)
 	}
 	if !bytes.Equal(b3, regular) {
 		t.Fatalf("expected %q for regular file, got %q", regular, b3)
@@ -498,6 +538,4 @@ func TestReusedStreamPath(t *testing.T) {
 	if _, ok := fileStreamCache.Load(path); ok {
 		t.Error("expected regular file replacement to evict stream cache entry")
 	}
-
-	ClearCache()
 }

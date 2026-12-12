@@ -17,7 +17,7 @@ import (
 	"filippo.io/age/agessh"
 	"golang.org/x/crypto/ssh"
 
-	"github.com/getsops/sops/v3/fsio"
+	"github.com/getsops/sops/v3/cache"
 )
 
 // readPublicKeyFile attempts to read a public key based on the given private
@@ -26,7 +26,7 @@ import (
 // error is returned.
 func readPublicKeyFile(privateKeyPath string) (ssh.PublicKey, error) {
 	publicKeyPath := privateKeyPath + ".pub"
-	contents, err := fsio.Read(publicKeyPath)
+	contents, err := cache.ReadFile(publicKeyPath)
 	if err != nil {
 		return nil, fmt.Errorf("failed to obtain public %q key for %q SSH key: %w", publicKeyPath, privateKeyPath, err)
 	}
@@ -41,7 +41,7 @@ func readPublicKeyFile(privateKeyPath string) (ssh.PublicKey, error) {
 // private key file. If the private key file is encrypted, it will configure
 // the identity to prompt for a passphrase.
 func parseSSHIdentityFromPrivateKeyFile(keyPath string) (age.Identity, error) {
-	contents, err := fsio.Read(keyPath)
+	contents, err := cache.ReadFile(keyPath)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read file: %w", err)
 	}

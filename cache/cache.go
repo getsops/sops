@@ -1,4 +1,4 @@
-package fsio
+package cache
 
 import (
 	"bytes"
@@ -16,21 +16,54 @@ const (
 	defaultCacheTTL       = 5 * time.Minute
 )
 
-var ErrStreamTooLarge = errors.New("fsio: stream exceeds maximum allowed size")
+// ErrStreamTooLarge is returned when a stream exceeds the maximum allowed size.
+var ErrStreamTooLarge = errors.New("cache: stream exceeds maximum allowed size")
 
 var (
-	fileStreamCache sync.Map
+	cacheEnabled    atomic.Bool
 	cacheTTL        atomic.Int64
+	fileStreamCache sync.Map
+
+	clearersMu sync.Mutex
+	clearers   []func()
 )
 
 func init() {
 	cacheTTL.Store(int64(defaultCacheTTL))
 }
 
-// SetCacheTTL sets the automatic expiration duration for cached stream entries.
+// Enable turns on in-memory caching. Caching is disabled by default so
+// long-running library callers do not retain secrets unexpectedly.
+func Enable() {
+	cacheEnabled.Store(true)
+}
+
+// Disable turns off in-memory caching and clears any existing cached entries.
+func Disable() {
+	cacheEnabled.Store(false)
+	Clear()
+}
+
+// IsEnabled reports whether in-memory caching is currently enabled.
+func IsEnabled() bool {
+	return cacheEnabled.Load()
+}
+
+// SetTTL sets the automatic expiration duration for cached stream entries.
 // A non-positive duration disables automatic expiration.
-func SetCacheTTL(d time.Duration) {
+func SetTTL(d time.Duration) {
 	cacheTTL.Store(int64(d))
+}
+
+// RegisterClearer registers a callback to be invoked whenever Clear is called.
+// Other SOPS packages can use this to integrate their own caches with Clear.
+func RegisterClearer(fn func()) {
+	if fn == nil {
+		return
+	}
+	clearersMu.Lock()
+	clearers = append(clearers, fn)
+	clearersMu.Unlock()
 }
 
 type cacheEntry struct {
@@ -55,13 +88,12 @@ func evictEntry(key any, entry *cacheEntry) {
 	fileStreamCache.CompareAndDelete(key, entry)
 }
 
-// ClearCache wipes the cached stream secrets from memory by overwriting
-// the byte slices with zeros before deleting them from the map.
+// Clear wipes cached stream secrets from memory by overwriting the byte slices
+// with zeros before deleting them, and invokes any registered clearers.
 //
-// If you are using SOPS as a library, you should call ClearCache after
-// completing decryption/encryption operations to ensure no sensitive key
-// data remains in memory.
-func ClearCache() {
+// Library users who call Enable should call Clear (e.g. defer cache.Clear())
+// after completing decryption/encryption operations.
+func Clear() {
 	fileStreamCache.Range(func(key, value any) bool {
 		if entry, ok := value.(*cacheEntry); ok {
 			evictEntry(key, entry)
@@ -70,6 +102,15 @@ func ClearCache() {
 		}
 		return true
 	})
+
+	clearersMu.Lock()
+	fns := make([]func(), len(clearers))
+	copy(fns, clearers)
+	clearersMu.Unlock()
+
+	for _, fn := range fns {
+		fn()
+	}
 }
 
 func resolvePath(path string) (string, os.FileInfo, bool) {
@@ -101,9 +142,11 @@ func resolvePath(path string) (string, os.FileInfo, bool) {
 			if entry.fileInfo != nil && os.SameFile(entry.fileInfo, fileInfo) {
 				return path, fileInfo, true
 			}
+			// Path/FD now points to a different stream; evict stale entry.
 			evictEntry(path, entry)
 		}
 	}
+	// Deduplicate symlinks or hardlinks pointing to the same underlying stream.
 	matchedKey := path
 	fileStreamCache.Range(func(key, value any) bool {
 		if entry, ok := value.(*cacheEntry); ok && entry.fileInfo != nil &&
@@ -181,9 +224,13 @@ func readStream(path string, fileInfo os.FileInfo) ([]byte, error) {
 	}
 }
 
-// Read reads a file from the given path. If it is a stream (e.g., /dev/fd/* or /proc/*)
-// it caches the content in memory (up to 10 MiB) to avoid issues with multiple reads from the same stream.
-func Read(path string) ([]byte, error) {
+// ReadFile reads a file from the given path. When caching is enabled and the
+// path is a stream (e.g., /dev/fd/* or a FIFO), it caches the content in memory
+// (up to 10 MiB) to avoid read-once issues across multiple reads.
+func ReadFile(path string) ([]byte, error) {
+	if !IsEnabled() {
+		return os.ReadFile(path)
+	}
 	path, fileInfo, isStream := resolvePath(path)
 	if isStream {
 		return readStream(path, fileInfo)
@@ -191,9 +238,13 @@ func Read(path string) ([]byte, error) {
 	return os.ReadFile(path)
 }
 
-// Open opens a file from the given path. If it is a stream, it loads the content
-// into the cache (up to 10 MiB) and returns a reader over the cached bytes.
-func Open(path string) (io.ReadCloser, error) {
+// OpenFile opens a file from the given path. When caching is enabled and the
+// path is a stream, it loads the content into the cache (up to 10 MiB) and
+// returns a reader over the cached bytes.
+func OpenFile(path string) (io.ReadCloser, error) {
+	if !IsEnabled() {
+		return os.Open(path)
+	}
 	path, fileInfo, isStream := resolvePath(path)
 	if isStream {
 		b, err := readStream(path, fileInfo)
