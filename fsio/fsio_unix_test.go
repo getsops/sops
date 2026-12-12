@@ -4,6 +4,7 @@ package fsio
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 )
 
 func TestReadStreamFile(t *testing.T) {
@@ -137,7 +139,8 @@ func TestConcurrentReadAndClear(t *testing.T) {
 				t.Errorf("Read failed: %v", err)
 				continue
 			}
-			if len(b) == 0 || bytes.Contains(b, []byte{0}) || len(bytes.ReplaceAll(b, []byte("secret_value"), nil)) != 0 {
+			if len(b) == 0 || bytes.Contains(b, []byte{0}) ||
+				len(bytes.ReplaceAll(b, []byte("secret_value"), nil)) != 0 {
 				t.Errorf("unexpected content from FIFO: %q", b)
 			}
 		}
@@ -287,4 +290,141 @@ func TestReadCanonicalization(t *testing.T) {
 	}
 
 	ClearCache()
+}
+
+func TestSymlinkedStream(t *testing.T) {
+	tempDir := t.TempDir()
+	fifoPath := filepath.Join(tempDir, "target_fifo")
+	if err := syscall.Mkfifo(fifoPath, 0o600); err != nil {
+		t.Fatalf("failed to create named pipe: %v", err)
+	}
+
+	link1 := filepath.Join(tempDir, "link1")
+	link2 := filepath.Join(tempDir, "link2")
+	if err := os.Symlink(fifoPath, link1); err != nil {
+		t.Fatalf("failed to create symlink1: %v", err)
+	}
+	if err := os.Symlink(fifoPath, link2); err != nil {
+		t.Fatalf("failed to create symlink2: %v", err)
+	}
+
+	content := []byte("symlinked secret key")
+	go func() {
+		f, err := os.OpenFile(fifoPath, os.O_WRONLY, 0)
+		if err != nil {
+			return
+		}
+		defer f.Close()
+		_, _ = f.Write(content)
+	}()
+
+	b1, err := Read(link1)
+	if err != nil {
+		t.Fatalf("first Read via link1 failed: %v", err)
+	}
+	if !bytes.Equal(b1, content) {
+		t.Errorf("expected %q, got %q", content, b1)
+	}
+
+	// Second read via a different symlink should hit the same cache entry.
+	b2, err := Read(link2)
+	if err != nil {
+		t.Fatalf("second Read via link2 failed: %v", err)
+	}
+	if !bytes.Equal(b2, content) {
+		t.Errorf("expected cached %q, got %q", content, b2)
+	}
+
+	ClearCache()
+}
+
+func TestReadStreamTooLarge(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("failed to create pipe: %v", err)
+	}
+	defer r.Close()
+
+	path := filepath.Join("/dev/fd", fmt.Sprintf("%d", r.Fd()))
+
+	go func() {
+		defer w.Close()
+		chunk := bytes.Repeat([]byte("a"), 64*1024)
+		for written := int64(0); written <= maxStreamSize; {
+			n, err := w.Write(chunk)
+			written += int64(n)
+			if err != nil {
+				return
+			}
+		}
+	}()
+
+	_, err = Read(path)
+	if !errors.Is(err, ErrStreamTooLarge) {
+		t.Fatalf("expected ErrStreamTooLarge, got %v", err)
+	}
+
+	if _, ok := fileStreamCache.Load(path); ok {
+		t.Error("expected oversized stream NOT to remain in cache")
+	}
+
+	ClearCache()
+}
+
+func TestCacheTTLExpiration(t *testing.T) {
+	SetCacheTTL(50 * time.Millisecond)
+	t.Cleanup(func() {
+		SetCacheTTL(defaultCacheTTL)
+		ClearCache()
+	})
+
+	tempDir := t.TempDir()
+	fifoPath := filepath.Join(tempDir, "ttl_fifo")
+	if err := syscall.Mkfifo(fifoPath, 0o600); err != nil {
+		t.Fatalf("failed to create named pipe: %v", err)
+	}
+
+	content := []byte("ephemeral secret")
+	go func() {
+		f, err := os.OpenFile(fifoPath, os.O_WRONLY, 0)
+		if err != nil {
+			return
+		}
+		defer f.Close()
+		_, _ = f.Write(content)
+	}()
+
+	b, err := Read(fifoPath)
+	if err != nil {
+		t.Fatalf("Read failed: %v", err)
+	}
+	if !bytes.Equal(b, content) {
+		t.Errorf("expected %q, got %q", content, b)
+	}
+
+	entryVal, ok := fileStreamCache.Load(fifoPath)
+	if !ok {
+		t.Fatal("expected entry to be in cache")
+	}
+	entry := entryVal.(*cacheEntry)
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, exists := fileStreamCache.Load(fifoPath); !exists {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	if _, exists := fileStreamCache.Load(fifoPath); exists {
+		t.Fatal("expected cache entry to expire and be removed")
+	}
+
+	entry.mu.RLock()
+	for i, v := range entry.data {
+		if v != 0 {
+			t.Errorf("expected expired byte at index %d to be zeroed, got %d", i, v)
+		}
+	}
+	entry.mu.RUnlock()
 }
