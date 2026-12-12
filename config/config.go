@@ -599,7 +599,7 @@ func parseCreationRuleForFile(conf *configFile, confPath, filePath string, kmsEn
 	}
 
 	if rule == nil {
-		return nil, fmt.Errorf("error loading config: no matching creation rules found")
+		return nil, fmt.Errorf("error loading config: no matching creation rules found for file %q", filePath)
 	}
 
 	config, err := configFromRule(rule, kmsEncryptionContext)
