@@ -203,6 +203,10 @@ func main() {
 					Name:  "same-process",
 					Usage: "run command in the current process instead of in a child process",
 				},
+				cli.BoolFlag{
+					Name:  "skip-complex-values",
+					Usage: "skip complex values (arrays and mappings) instead of failing",
+				},
 				cli.StringFlag{
 					Name:   "decryption-order",
 					Usage:  "comma separated list of decryption key types",
@@ -251,26 +255,9 @@ func main() {
 					return toExitError(err)
 				}
 
-				var env []string
-				for _, item := range tree.Branches[0] {
-					if stores.IsComplexValue(item.Value) {
-						return cli.NewExitError(fmt.Errorf("cannot use complex value in environment; offending key %s", item.Key), codes.ErrorGeneric)
-					}
-					if _, ok := item.Key.(sops.Comment); ok {
-						continue
-					}
-					key, ok := item.Key.(string)
-					if !ok {
-						return cli.NewExitError(fmt.Errorf("cannot use non-string keys in environment, got %T", item.Key), codes.ErrorGeneric)
-					}
-					if strings.Contains(key, "=") {
-						return cli.NewExitError(fmt.Errorf("cannot use keys with '=' in environment: %s", key), codes.ErrorGeneric)
-					}
-					value, ok := item.Value.(string)
-					if !ok {
-						value = stores.ValToString(item.Value)
-					}
-					env = append(env, fmt.Sprintf("%s=%s", key, value))
+				env, err := buildExecEnv(tree.Branches[0], c.Bool("skip-complex-values"))
+				if err != nil {
+					return err
 				}
 
 				if err := exec.ExecWithEnv(exec.ExecOpts{
@@ -2625,4 +2612,32 @@ func decryptionOrder(decryptionOrder string) ([]string, error) {
 		unique[v] = struct{}{}
 	}
 	return orderList, nil
+}
+
+func buildExecEnv(branch sops.TreeBranch, skipComplexValues bool) ([]string, error) {
+	var env []string
+	for _, item := range branch {
+		if stores.IsComplexValue(item.Value) {
+			if skipComplexValues {
+				continue
+			}
+			return nil, cli.NewExitError(fmt.Errorf("cannot use complex value in environment; offending key %s", item.Key), codes.ErrorGeneric)
+		}
+		if _, ok := item.Key.(sops.Comment); ok {
+			continue
+		}
+		key, ok := item.Key.(string)
+		if !ok {
+			return nil, cli.NewExitError(fmt.Errorf("cannot use non-string keys in environment, got %T", item.Key), codes.ErrorGeneric)
+		}
+		if strings.Contains(key, "=") {
+			return nil, cli.NewExitError(fmt.Errorf("cannot use keys with '=' in environment: %s", key), codes.ErrorGeneric)
+		}
+		value, ok := item.Value.(string)
+		if !ok {
+			value = stores.ValToString(item.Value)
+		}
+		env = append(env, fmt.Sprintf("%s=%s", key, value))
+	}
+	return env, nil
 }
