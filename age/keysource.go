@@ -164,7 +164,7 @@ func (key *MasterKey) Encrypt(dataKey []byte) error {
 	if key.parsedRecipient == nil {
 		parsedRecipient, err := parseRecipient(key.Recipient)
 		if err != nil {
-			log.WithField("recipient", key.parsedRecipient).Info("Encryption failed")
+			log.WithField("recipient", key.Recipient).Info("Encryption failed")
 			return err
 		}
 		key.parsedRecipient = parsedRecipient
@@ -174,24 +174,24 @@ func (key *MasterKey) Encrypt(dataKey []byte) error {
 	aw := armor.NewWriter(&buffer)
 	w, err := age.Encrypt(aw, key.parsedRecipient)
 	if err != nil {
-		log.WithField("recipient", key.parsedRecipient).Info("Encryption failed")
+		log.WithField("recipient", key.Recipient).Info("Encryption failed")
 		return fmt.Errorf("failed to create writer for encrypting sops data key with age: %w", err)
 	}
 	if _, err := w.Write(dataKey); err != nil {
-		log.WithField("recipient", key.parsedRecipient).Info("Encryption failed")
+		log.WithField("recipient", key.Recipient).Info("Encryption failed")
 		return fmt.Errorf("failed to encrypt sops data key with age: %w", err)
 	}
 	if err := w.Close(); err != nil {
-		log.WithField("recipient", key.parsedRecipient).Info("Encryption failed")
+		log.WithField("recipient", key.Recipient).Info("Encryption failed")
 		return fmt.Errorf("failed to close writer for encrypting sops data key with age: %w", err)
 	}
 	if err := aw.Close(); err != nil {
-		log.WithField("recipient", key.parsedRecipient).Info("Encryption failed")
+		log.WithField("recipient", key.Recipient).Info("Encryption failed")
 		return fmt.Errorf("failed to close armored writer: %w", err)
 	}
 
 	key.SetEncryptedDataKey(buffer.Bytes())
-	log.WithField("recipient", key.parsedRecipient).Info("Encryption succeeded")
+	log.WithField("recipient", key.Recipient).Info("Encryption succeeded")
 	return nil
 }
 
@@ -247,7 +247,7 @@ func (key *MasterKey) Decrypt() ([]byte, error) {
 		var ids ParsedIdentities
 		ids, unusedLocations, errs = key.loadIdentities()
 		if len(ids) == 0 {
-			log.Info("Decryption failed")
+			log.WithField("recipient", key.Recipient).Info("Decryption failed")
 			return nil, formatError("failed to load age identities", nil, errs, unusedLocations)
 		}
 		ids.ApplyToMasterKey(key)
@@ -257,17 +257,17 @@ func (key *MasterKey) Decrypt() ([]byte, error) {
 	ar := armor.NewReader(src)
 	r, err := age.Decrypt(ar, key.parsedIdentities...)
 	if err != nil {
-		log.Info("Decryption failed")
+		log.WithField("recipient", key.Recipient).Info("Decryption failed")
 		return nil, formatError("failed to create reader for decrypting sops data key with age", err, errs, unusedLocations)
 	}
 
 	var b bytes.Buffer
 	if _, err := io.Copy(&b, r); err != nil {
-		log.Info("Decryption failed")
+		log.WithField("recipient", key.Recipient).Info("Decryption failed")
 		return nil, fmt.Errorf("failed to copy age decrypted data into bytes.Buffer: %w", err)
 	}
 
-	log.Info("Decryption succeeded")
+	log.WithField("recipient", key.Recipient).Info("Decryption succeeded")
 	return b.Bytes(), nil
 }
 
@@ -310,6 +310,13 @@ func getOutputFromCmd(cmdString string, envVars []string) ([]byte, error) {
 	}
 	out, err = cmd.Output()
 	if err != nil {
+		var exitError *exec.ExitError
+		if errors.As(err, &exitError) {
+			stderr := bytes.TrimSpace(exitError.Stderr)
+			if len(stderr) > 0 {
+				return nil, fmt.Errorf("failed to execute command %s: %w: %s", cmdString, err, stderr)
+			}
+		}
 		return nil, fmt.Errorf("failed to execute command %s: %w", cmdString, err)
 	}
 
@@ -400,6 +407,7 @@ func getUserConfigDir() (string, error) {
 }
 
 type identityReader struct {
+	location                 string
 	reader                   io.Reader
 	allowMultipleKeysPerLine bool
 }
@@ -411,13 +419,14 @@ type identityReader struct {
 func (key *MasterKey) loadIdentities() (ParsedIdentities, []string, errSet) {
 	identities, unusedLocations, errs := key.loadAgeSSHIdentities()
 
-	var readers = make(map[string]identityReader, 0)
+	var readers []identityReader
 
 	if ageKey, ok := os.LookupEnv(SopsAgeKeyEnv); ok {
-		readers[SopsAgeKeyEnv] = identityReader{
+		readers = append(readers, identityReader{
+			location:                 SopsAgeKeyEnv,
 			reader:                   strings.NewReader(ageKey),
 			allowMultipleKeysPerLine: true,
-		}
+		})
 	} else {
 		unusedLocations = append(unusedLocations, SopsAgeKeyEnv)
 	}
@@ -428,10 +437,11 @@ func (key *MasterKey) loadIdentities() (ParsedIdentities, []string, errSet) {
 			errs = append(errs, fmt.Errorf("failed to open %s file: %w", SopsAgeKeyFileEnv, err))
 		} else {
 			defer f.Close()
-			readers[SopsAgeKeyFileEnv] = identityReader{
+			readers = append(readers, identityReader{
+				location:                 SopsAgeKeyFileEnv,
 				reader:                   f,
 				allowMultipleKeysPerLine: false,
-			}
+			})
 		}
 	} else {
 		unusedLocations = append(unusedLocations, SopsAgeKeyFileEnv)
@@ -442,10 +452,11 @@ func (key *MasterKey) loadIdentities() (ParsedIdentities, []string, errSet) {
 		if err != nil {
 			errs = append(errs, err)
 		} else {
-			readers[SopsAgeKeyCmdEnv] = identityReader{
+			readers = append(readers, identityReader{
+				location:                 SopsAgeKeyCmdEnv,
 				reader:                   bytes.NewReader(out),
 				allowMultipleKeysPerLine: false,
-			}
+			})
 		}
 	} else {
 		unusedLocations = append(unusedLocations, SopsAgeKeyCmdEnv)
@@ -463,21 +474,22 @@ func (key *MasterKey) loadIdentities() (ParsedIdentities, []string, errSet) {
 			unusedLocations = append(unusedLocations, ageKeyFilePath)
 		} else if err == nil {
 			defer f.Close()
-			readers[ageKeyFilePath] = identityReader{
+			readers = append(readers, identityReader{
+				location:                 ageKeyFilePath,
 				reader:                   f,
 				allowMultipleKeysPerLine: false,
-			}
+			})
 		}
 	}
 
-	for location, r := range readers {
-		ids, err := unwrapIdentities(location, r.reader, r.allowMultipleKeysPerLine)
+	for _, r := range readers {
+		ids, err := unwrapIdentities(r.location, r.reader, r.allowMultipleKeysPerLine)
 		if err != nil {
 			errs = append(errs, err)
 		} else {
 			identities = append(identities, ids...)
 			if len(ids) == 0 {
-				unusedLocations = append(unusedLocations, location)
+				unusedLocations = append(unusedLocations, r.location)
 			}
 		}
 	}
