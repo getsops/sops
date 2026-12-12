@@ -505,3 +505,36 @@ rootunique:
 	assert.Equal(t, `yaml: unmarshal errors:
   line 3: mapping key "hello" already defined at line 2`, err.Error())
 }
+
+func TestRecursiveAliases(t *testing.T) {
+	data := `
+foo: bar
+---
+a: &a [*a]
+`
+	s := new(Store)
+	_, err := s.LoadPlainFile([]byte(data))
+	assert.NotNil(t, err)
+	assert.Equal(t, `Error unmarshaling input YAML: Anchor "a" value contains itself.`, err.Error())
+}
+
+func TestBillionLaughs(t *testing.T) {
+	// https://en.wikipedia.org/wiki/Billion_laughs_attack#Variations
+	data := `
+foo: bar
+---
+a: &a ["lol","lol","lol","lol","lol","lol","lol","lol","lol","lol"]
+b: &b [*a,*a,*a,*a,*a,*a,*a,*a,*a,*a]
+c: &c [*b,*b,*b,*b,*b,*b,*b,*b,*b,*b]
+d: &d [*c,*c,*c,*c,*c,*c,*c,*c,*c,*c]
+e: &e [*d,*d,*d,*d,*d,*d,*d,*d,*d,*d]
+f: &f [*e,*e,*e,*e,*e,*e,*e,*e,*e,*e]
+g: &g [*f,*f,*f,*f,*f,*f,*f,*f,*f,*f]
+h: &h [*g,*g,*g,*g,*g,*g,*g,*g,*g,*g]
+i: &i [*h,*h,*h,*h,*h,*h,*h,*h,*h,*h]
+`
+	s := new(Store)
+	_, err := s.LoadPlainFile([]byte(data))
+	assert.NotNil(t, err)
+	assert.Equal(t, "Error unmarshaling input YAML: Document contains excessive aliasing.", err.Error())
+}
