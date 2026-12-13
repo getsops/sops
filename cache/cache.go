@@ -307,6 +307,14 @@ func readStream(path string, fileInfo os.FileInfo) ([]byte, error) {
 	}
 }
 
+// Stat stats path like os.Stat, but stats /dev/fd/N through a duplicate of
+// the descriptor on unix. Callers deciding whether to pass a path to ReadFile
+// should use it instead of os.Stat, which can fail intermittently on
+// /dev/fd/N (e.g. EBADF under concurrency on macOS).
+func Stat(path string) (os.FileInfo, error) {
+	return statPath(path)
+}
+
 // ReadFile reads a file from the given path. When caching is enabled and the
 // path is a stream (e.g., /dev/fd/* or a FIFO), it caches the content in memory
 // (up to 10 MiB) to avoid read-once issues across multiple reads.
