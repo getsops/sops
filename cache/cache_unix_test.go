@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -169,10 +170,12 @@ func TestConcurrentReadAndClear(t *testing.T) {
 	go func() {
 		for range 100 {
 			b, err := ReadFile(fifoPath)
-			// A concurrent Clear can leave two readers on the FIFO at once
-			// (the evicted entry's in-flight read and a fresh one). Only one
-			// gets the writer's data; the other sees EOF, which ReadFile
-			// reports as ErrStreamEmpty by design.
+			// After Clear the FIFO must be read again, and with a looping
+			// writer that read can legitimately hit EOF even with one reader
+			// at a time: the writer may open against the previous reader just
+			// before it closes, get EPIPE, and close, so the next reader sees
+			// no data. ReadFile reports that as ErrStreamEmpty by design.
+			// Overlapping reads are covered by TestStreamReadsAreSerialized.
 			if errors.Is(err, ErrStreamEmpty) {
 				continue
 			}
@@ -649,5 +652,100 @@ func TestConsumedStreamAfterEviction(t *testing.T) {
 				t.Error("expected consumed stream NOT to be cached")
 			}
 		})
+	}
+}
+
+// TestStreamReadsAreSerialized checks that a stream is never read by two
+// entries at once when Clear evicts an entry while its read is still in
+// flight. Concurrent readers of a pipe split its bytes between them, so the
+// new entry could cache a truncated secret (whenever the data exceeds the
+// pipe's atomic write size).
+func TestStreamReadsAreSerialized(t *testing.T) {
+	Enable()
+	t.Cleanup(Disable)
+
+	var inFlight, maxInFlight atomic.Int32
+	var first atomic.Bool
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	orig := readStreamData
+	readStreamData = func(path string, maxBytes int64) ([]byte, error) {
+		n := inFlight.Add(1)
+		defer inFlight.Add(-1)
+		for {
+			m := maxInFlight.Load()
+			if n <= m || maxInFlight.CompareAndSwap(m, n) {
+				break
+			}
+		}
+		if first.CompareAndSwap(false, true) {
+			close(entered)
+			<-release
+		}
+		return orig(path, maxBytes)
+	}
+	t.Cleanup(func() { readStreamData = orig })
+
+	tempDir := t.TempDir()
+	fifoPath := filepath.Join(tempDir, "serialized_fifo")
+	if err := syscall.Mkfifo(fifoPath, 0o600); err != nil {
+		t.Fatalf("failed to create named pipe: %v", err)
+	}
+
+	stop := make(chan struct{})
+	writerDone := make(chan struct{})
+	go func() {
+		defer close(writerDone)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			f, err := os.OpenFile(fifoPath, os.O_WRONLY, 0)
+			if err != nil {
+				return
+			}
+			_, _ = f.Write([]byte("secret_value"))
+			f.Close()
+		}
+	}()
+
+	var wg sync.WaitGroup
+	read := func() {
+		defer wg.Done()
+		if _, err := ReadFile(fifoPath); err != nil {
+			t.Errorf("ReadFile failed: %v", err)
+		}
+	}
+
+	// Entry A starts reading and is held inside the read.
+	wg.Add(1)
+	go read()
+	<-entered
+	// Evict A mid-read, then start a fresh read that creates entry B.
+	Clear()
+	wg.Add(1)
+	go read()
+	// Give B time to start reading; it must instead wait for A to finish.
+	time.Sleep(50 * time.Millisecond)
+	if n := inFlight.Load(); n > 1 {
+		t.Errorf("expected stream reads to be serialized, saw %d in flight at once", n)
+	}
+	close(release)
+	wg.Wait()
+
+	close(stop)
+	// Unblock the writer if it is waiting in open(2) for a reader.
+	if dummy, err := os.OpenFile(fifoPath, os.O_RDONLY|syscall.O_NONBLOCK, 0); err == nil {
+		select {
+		case <-writerDone:
+		case <-time.After(time.Second):
+		}
+		dummy.Close()
+	}
+
+	if m := maxInFlight.Load(); m > 1 {
+		t.Errorf("expected stream reads to be serialized, saw %d in flight at once", m)
 	}
 }

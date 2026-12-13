@@ -28,6 +28,7 @@ var (
 	cacheEnabled    atomic.Bool
 	cacheTTL        atomic.Int64
 	fileStreamCache sync.Map
+	streamReadLocks sync.Map
 
 	clearersMu    sync.Mutex
 	clearers      = make(map[uint64]func())
@@ -96,11 +97,11 @@ type cacheEntry struct {
 	cleared  bool
 	timer    *time.Timer
 
-	// file keeps the stream open while the entry is cached. Holding a
-	// reference pins the inode, so its number cannot be reused by a new
-	// FIFO created at the same path, which
-	// keeps the os.SameFile checks in resolvePath reliable.
-	file *os.File
+	// pin holds a reference to the stream's inode while the entry is
+	// cached, so its number cannot be reused by a new FIFO created at the
+	// same path; this keeps the os.SameFile checks in resolvePath reliable.
+	// It must not count as a reader of the stream (see pinStream).
+	pin io.Closer
 }
 
 func evictEntry(key any, entry *cacheEntry) {
@@ -111,9 +112,9 @@ func evictEntry(key any, entry *cacheEntry) {
 	}
 	clear(entry.data)
 	entry.cleared = true
-	if entry.file != nil {
-		_ = entry.file.Close()
-		entry.file = nil
+	if entry.pin != nil {
+		_ = entry.pin.Close()
+		entry.pin = nil
 	}
 	entry.mu.Unlock()
 	fileStreamCache.CompareAndDelete(key, entry)
@@ -194,29 +195,31 @@ func resolvePath(path string) (string, os.FileInfo, bool) {
 	return matchedKey, fileInfo, true
 }
 
-func readLimited(path string, maxBytes int64) ([]byte, *os.File, error) {
+func readLimited(path string, maxBytes int64) ([]byte, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
+	defer f.Close()
 
 	b, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
 	if err != nil {
 		clear(b)
-		_ = f.Close()
-		return nil, nil, err
+		return nil, err
 	}
 	if int64(len(b)) > maxBytes {
 		clear(b)
-		_ = f.Close()
-		return nil, nil, ErrStreamTooLarge
+		return nil, ErrStreamTooLarge
 	}
 	if len(b) == 0 {
-		_ = f.Close()
-		return nil, nil, ErrStreamEmpty
+		return nil, ErrStreamEmpty
 	}
-	return b, f, nil
+	return b, nil
 }
+
+// readStreamData is the read used by readStream; tests replace it to observe
+// how stream reads overlap.
+var readStreamData = readLimited
 
 func readStream(path string, fileInfo os.FileInfo) ([]byte, error) {
 	for {
@@ -224,17 +227,27 @@ func readStream(path string, fileInfo os.FileInfo) ([]byte, error) {
 		entry := val.(*cacheEntry)
 
 		entry.once.Do(func() {
-			b, f, err := readLimited(path, maxStreamSize)
+			lockVal, _ := streamReadLocks.LoadOrStore(path, &sync.Mutex{})
+			readLock := lockVal.(*sync.Mutex)
+			readLock.Lock()
+			defer readLock.Unlock()
+
+			pin := pinStream(path, entry.fileInfo)
+			b, err := readStreamData(path, maxStreamSize)
 			entry.mu.Lock()
 			if err != nil {
+				if pin != nil {
+					_ = pin.Close()
+				}
 				entry.err = err
 				entry.mu.Unlock()
 				fileStreamCache.CompareAndDelete(path, entry)
 				return
 			}
+
 			if !entry.cleared {
 				entry.data = b
-				entry.file = f
+				entry.pin = pin
 				if ttl := time.Duration(cacheTTL.Load()); ttl > 0 {
 					entry.timer = time.AfterFunc(ttl, func() {
 						evictEntry(path, entry)
@@ -242,8 +255,11 @@ func readStream(path string, fileInfo os.FileInfo) ([]byte, error) {
 				}
 			} else {
 				clear(b)
-				_ = f.Close()
+				if pin != nil {
+					_ = pin.Close()
+				}
 			}
+
 			entry.mu.Unlock()
 		})
 
