@@ -19,6 +19,11 @@ const (
 // ErrStreamTooLarge is returned when a stream exceeds the maximum allowed size.
 var ErrStreamTooLarge = errors.New("cache: stream exceeds maximum allowed size")
 
+// ErrStreamEmpty is returned when a stream yields no data, which usually means
+// it was already consumed (e.g. re-read after its cache entry was cleared or
+// expired). It is returned instead of caching empty content.
+var ErrStreamEmpty = errors.New("cache: stream is empty or was already consumed")
+
 var (
 	cacheEnabled    atomic.Bool
 	cacheTTL        atomic.Int64
@@ -195,6 +200,9 @@ func readLimited(path string, maxBytes int64) ([]byte, error) {
 		clear(b)
 		return nil, ErrStreamTooLarge
 	}
+	if len(b) == 0 {
+		return nil, ErrStreamEmpty
+	}
 	return b, nil
 }
 
@@ -245,6 +253,9 @@ func readStream(path string, fileInfo os.FileInfo) ([]byte, error) {
 // ReadFile reads a file from the given path. When caching is enabled and the
 // path is a stream (e.g., /dev/fd/* or a FIFO), it caches the content in memory
 // (up to 10 MiB) to avoid read-once issues across multiple reads.
+//
+// The returned slice is a copy owned by the caller: Clear does not zero it,
+// so callers handling key material should clear it themselves once done.
 func ReadFile(path string) ([]byte, error) {
 	if !IsEnabled() {
 		return os.ReadFile(path)

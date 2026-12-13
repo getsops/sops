@@ -585,3 +585,62 @@ func TestOpenFileCloseWipesBuffer(t *testing.T) {
 		}
 	}
 }
+
+func TestConsumedStreamAfterEviction(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		evict func(t *testing.T, path string)
+	}{
+		{"Clear", func(t *testing.T, path string) { Clear() }},
+		{"TTL", func(t *testing.T, path string) {
+			deadline := time.Now().Add(2 * time.Second)
+			for time.Now().Before(deadline) {
+				if _, ok := fileStreamCache.Load(path); !ok {
+					return
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			t.Fatal("expected cache entry to expire")
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			Enable()
+			SetTTL(50 * time.Millisecond)
+			t.Cleanup(func() {
+				SetTTL(defaultCacheTTL)
+				Disable()
+			})
+
+			r, w, err := os.Pipe()
+			if err != nil {
+				t.Fatalf("failed to create pipe: %v", err)
+			}
+			defer r.Close()
+			path := filepath.Join("/dev/fd", fmt.Sprintf("%d", r.Fd()))
+
+			content := []byte("read-once secret")
+			if _, err := w.Write(content); err != nil {
+				t.Fatalf("failed to write to pipe: %v", err)
+			}
+			w.Close()
+
+			b, err := ReadFile(path)
+			if err != nil {
+				t.Fatalf("first ReadFile failed: %v", err)
+			}
+			if !bytes.Equal(b, content) {
+				t.Fatalf("expected %q, got %q", content, b)
+			}
+
+			tc.evict(t, path)
+
+			b, err = ReadFile(path)
+			if !errors.Is(err, ErrStreamEmpty) {
+				t.Fatalf("expected ErrStreamEmpty after eviction, got %q, %v", b, err)
+			}
+			if _, ok := fileStreamCache.Load(path); ok {
+				t.Error("expected consumed stream NOT to be cached")
+			}
+		})
+	}
+}
