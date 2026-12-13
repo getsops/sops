@@ -12,15 +12,16 @@ import (
 )
 
 type rotateOpts struct {
-	Cipher           sops.Cipher
-	InputStore       sops.Store
-	OutputStore      sops.Store
-	InputPath        string
-	IgnoreMAC        bool
-	AddMasterKeys    []keys.MasterKey
-	RemoveMasterKeys []keys.MasterKey
-	KeyServices      []keyservice.KeyServiceClient
-	DecryptionOrder  []string
+	Cipher                    sops.Cipher
+	InputStore                sops.Store
+	OutputStore               sops.Store
+	InputPath                 string
+	IgnoreMAC                 bool
+	AddMasterKeys             []keys.MasterKey
+	RemoveMasterKeys          []keys.MasterKey
+	KeyServices               []keyservice.KeyServiceClient
+	DecryptionOrder           []string
+	AcceptUnencryptedComments bool
 }
 
 func rotate(opts rotateOpts) ([]byte, error) {
@@ -41,11 +42,12 @@ func rotate(opts rotateOpts) ([]byte, error) {
 	})
 
 	_, err = common.DecryptTree(common.DecryptTreeOpts{
-		Cipher:          opts.Cipher,
-		IgnoreMac:       opts.IgnoreMAC,
-		Tree:            tree,
-		KeyServices:     opts.KeyServices,
-		DecryptionOrder: opts.DecryptionOrder,
+		Cipher:                    opts.Cipher,
+		IgnoreMac:                 opts.IgnoreMAC,
+		Tree:                      tree,
+		KeyServices:               opts.KeyServices,
+		DecryptionOrder:           opts.DecryptionOrder,
+		AcceptUnencryptedComments: opts.AcceptUnencryptedComments,
 	})
 	if err != nil {
 		return nil, err
