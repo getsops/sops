@@ -169,6 +169,13 @@ func TestConcurrentReadAndClear(t *testing.T) {
 	go func() {
 		for range 100 {
 			b, err := ReadFile(fifoPath)
+			// A concurrent Clear can leave two readers on the FIFO at once
+			// (the evicted entry's in-flight read and a fresh one). Only one
+			// gets the writer's data; the other sees EOF, which ReadFile
+			// reports as ErrStreamEmpty by design.
+			if errors.Is(err, ErrStreamEmpty) {
+				continue
+			}
 			if err != nil {
 				t.Errorf("ReadFile failed: %v", err)
 				continue

@@ -95,6 +95,12 @@ type cacheEntry struct {
 	err      error
 	cleared  bool
 	timer    *time.Timer
+
+	// file keeps the stream open while the entry is cached. Holding a
+	// reference pins the inode, so its number cannot be reused by a new
+	// FIFO created at the same path, which
+	// keeps the os.SameFile checks in resolvePath reliable.
+	file *os.File
 }
 
 func evictEntry(key any, entry *cacheEntry) {
@@ -105,6 +111,10 @@ func evictEntry(key any, entry *cacheEntry) {
 	}
 	clear(entry.data)
 	entry.cleared = true
+	if entry.file != nil {
+		_ = entry.file.Close()
+		entry.file = nil
+	}
 	entry.mu.Unlock()
 	fileStreamCache.CompareAndDelete(key, entry)
 }
@@ -140,7 +150,7 @@ func resolvePath(path string) (string, os.FileInfo, bool) {
 	if absPath, err := filepath.Abs(path); err == nil {
 		path = absPath
 	}
-	fileInfo, err := os.Stat(path)
+	fileInfo, err := statPath(path)
 	if err != nil {
 		if val, ok := fileStreamCache.Load(path); ok {
 			if entry, ok := val.(*cacheEntry); ok {
@@ -184,26 +194,28 @@ func resolvePath(path string) (string, os.FileInfo, bool) {
 	return matchedKey, fileInfo, true
 }
 
-func readLimited(path string, maxBytes int64) ([]byte, error) {
+func readLimited(path string, maxBytes int64) ([]byte, *os.File, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	defer f.Close()
 
 	b, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
 	if err != nil {
 		clear(b)
-		return nil, err
+		_ = f.Close()
+		return nil, nil, err
 	}
 	if int64(len(b)) > maxBytes {
 		clear(b)
-		return nil, ErrStreamTooLarge
+		_ = f.Close()
+		return nil, nil, ErrStreamTooLarge
 	}
 	if len(b) == 0 {
-		return nil, ErrStreamEmpty
+		_ = f.Close()
+		return nil, nil, ErrStreamEmpty
 	}
-	return b, nil
+	return b, f, nil
 }
 
 func readStream(path string, fileInfo os.FileInfo) ([]byte, error) {
@@ -212,7 +224,7 @@ func readStream(path string, fileInfo os.FileInfo) ([]byte, error) {
 		entry := val.(*cacheEntry)
 
 		entry.once.Do(func() {
-			b, err := readLimited(path, maxStreamSize)
+			b, f, err := readLimited(path, maxStreamSize)
 			entry.mu.Lock()
 			if err != nil {
 				entry.err = err
@@ -222,6 +234,7 @@ func readStream(path string, fileInfo os.FileInfo) ([]byte, error) {
 			}
 			if !entry.cleared {
 				entry.data = b
+				entry.file = f
 				if ttl := time.Duration(cacheTTL.Load()); ttl > 0 {
 					entry.timer = time.AfterFunc(ttl, func() {
 						evictEntry(path, entry)
@@ -229,6 +242,7 @@ func readStream(path string, fileInfo os.FileInfo) ([]byte, error) {
 				}
 			} else {
 				clear(b)
+				_ = f.Close()
 			}
 			entry.mu.Unlock()
 		})
