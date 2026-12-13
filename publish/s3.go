@@ -7,7 +7,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
-	"github.com/aws/aws-sdk-go-v2/feature/s3/manager"
+	"github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager/types"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 )
 
@@ -35,7 +35,7 @@ func (s3d *S3Destination) Upload(fileContents []byte, fileName string) error {
 	}
 	svc := s3.NewFromConfig(cfg)
 	input := &s3.PutObjectInput{
-		Body:   manager.ReadSeekCloser(bytes.NewReader(fileContents)),
+		Body:   types.ReadSeekCloser(bytes.NewReader(fileContents)),
 		Bucket: aws.String(s3d.s3Bucket),
 		Key:    aws.String(s3d.s3Prefix + fileName),
 	}
