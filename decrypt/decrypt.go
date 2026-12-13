@@ -9,6 +9,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/getsops/sops/v3"
 	"github.com/getsops/sops/v3/aes"
 	"github.com/getsops/sops/v3/cmd/sops/common"
 	. "github.com/getsops/sops/v3/cmd/sops/formats" // Re-export
@@ -45,9 +46,13 @@ func DataWithFormat(data []byte, format Format) (cleartext []byte, err error) {
 		return nil, err
 	}
 
+	options := &sops.DecryptOptions{
+		AcceptUnencryptedComments: true, // for backwards compatibility, will change in the future
+	}
+
 	// Decrypt the tree
 	cipher := aes.NewCipher()
-	mac, err := tree.Decrypt(key, cipher)
+	mac, err := tree.DecryptWithOptions(key, cipher, options)
 	if err != nil {
 		return nil, err
 	}
