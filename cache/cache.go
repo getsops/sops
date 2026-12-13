@@ -28,12 +28,41 @@ var (
 	cacheEnabled    atomic.Bool
 	cacheTTL        atomic.Int64
 	fileStreamCache sync.Map
-	streamReadLocks sync.Map
+
+	streamReadLocksMu sync.Mutex
+	streamReadLocks   = make(map[string]*streamReadLock)
 
 	clearersMu    sync.Mutex
 	clearers      = make(map[uint64]func())
 	nextClearerID uint64
 )
+
+type streamReadLock struct {
+	mu   sync.Mutex
+	refs int
+}
+
+func acquireStreamReadLock(path string) func() {
+	streamReadLocksMu.Lock()
+	rl := streamReadLocks[path]
+	if rl == nil {
+		rl = &streamReadLock{}
+		streamReadLocks[path] = rl
+	}
+	rl.refs++
+	streamReadLocksMu.Unlock()
+
+	rl.mu.Lock()
+	return func() {
+		rl.mu.Unlock()
+		streamReadLocksMu.Lock()
+		rl.refs--
+		if rl.refs == 0 && streamReadLocks[path] == rl {
+			delete(streamReadLocks, path)
+		}
+		streamReadLocksMu.Unlock()
+	}
+}
 
 func init() {
 	cacheTTL.Store(int64(defaultCacheTTL))
@@ -227,10 +256,8 @@ func readStream(path string, fileInfo os.FileInfo) ([]byte, error) {
 		entry := val.(*cacheEntry)
 
 		entry.once.Do(func() {
-			lockVal, _ := streamReadLocks.LoadOrStore(path, &sync.Mutex{})
-			readLock := lockVal.(*sync.Mutex)
-			readLock.Lock()
-			defer readLock.Unlock()
+			releaseReadLock := acquireStreamReadLock(path)
+			defer releaseReadLock()
 
 			pin := pinStream(path, entry.fileInfo)
 			b, err := readStreamData(path, maxStreamSize)
