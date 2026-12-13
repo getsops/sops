@@ -84,6 +84,8 @@ func main() {
 		os.Exit(exitCode)
 	}
 
+	cache.SetTTL(0)
+
 	cli.VersionPrinter = version.PrintVersion
 	app := cli.NewApp()
 
