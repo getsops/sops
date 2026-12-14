@@ -142,6 +142,12 @@ func (store Store) appendYamlNodeToTreeBranch(node *yaml.Node, branch sops.TreeB
 		return nil, fmt.Errorf("YAML documents that are sequences are not supported")
 	case yaml.MappingNode:
 		for i := 0; i < len(node.Content); i += 2 {
+			// count the key
+			err = aliases.value()
+			if err != nil {
+				return nil, err
+			}
+
 			key := node.Content[i]
 			value := node.Content[i+1]
 			branch = store.appendCommentToMap(key.HeadComment, branch)
