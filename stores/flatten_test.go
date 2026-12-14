@@ -172,6 +172,84 @@ func TestUnflattenTreeBranch(t *testing.T) {
 				Value: "bar",
 			},
 		}
+
+		inputNested6 = sops.TreeBranch{
+			sops.TreeItem{
+				Key:   "key_groups__list_0__map_kms__list_0__map_context__map_foobar",
+				Value: "bazbam",
+			},
+		}
+		expectedOutputNested6 = sops.TreeBranch{
+			sops.TreeItem{
+				Key: "key_groups",
+				Value: []interface{}{
+					sops.TreeBranch{
+						sops.TreeItem{
+							Key: "kms",
+							Value: []interface{}{
+								sops.TreeBranch{
+									sops.TreeItem{
+										Key: "context",
+										Value: sops.TreeBranch{
+											sops.TreeItem{
+												Key:   "foobar",
+												Value: "bazbam",
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		}
+
+		inputNested8 = sops.TreeBranch{
+			sops.TreeItem{
+				Key:   "key_groups__list_0__map_kms__list_0__map_context__map_foobar__list_0__map_final",
+				Value: "bazbam",
+			},
+		}
+		expectedOutputNested8 = sops.TreeBranch{
+			sops.TreeItem{
+				Key: "key_groups",
+				Value: []interface{}{
+					sops.TreeBranch{
+						sops.TreeItem{
+							Key: "kms",
+							Value: []interface{}{
+								sops.TreeBranch{
+									sops.TreeItem{
+										Key: "context",
+										Value: sops.TreeBranch{
+											sops.TreeItem{
+												Key: "foobar",
+												Value: []interface{}{
+													sops.TreeBranch{
+														sops.TreeItem{
+															Key:   "final",
+															Value: "bazbam",
+														},
+													},
+												},
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		}
+
+		inputNested9 = sops.TreeBranch{
+			sops.TreeItem{
+				Key:   "key_groups__list_0__map_kms__list_0__map_context__map_foobar__list_0__map_final__map_one_more",
+				Value: "bazbam",
+			},
+		}
 	)
 
 	output, err := unflattenTreeBranch(input)
@@ -206,6 +284,23 @@ func TestUnflattenTreeBranch(t *testing.T) {
 	output, err = unflattenTreeBranch(sops.TreeBranch{})
 	assert.Nil(t, err)
 	assert.Equal(t, sops.TreeBranch{}, output)
+
+	output, err = unflattenTreeBranch(inputNested6)
+	assert.Nil(t, err)
+	assert.Equal(t, expectedOutputNested6, output)
+
+	output, err = unflattenTreeBranch(inputNested8)
+	assert.Nil(t, err)
+	assert.Equal(t, expectedOutputNested8, output)
+
+	output, err = unflattenTreeBranch(inputNested9)
+	assert.NotNil(t, err)
+	assert.Equal(
+		t,
+		"Error while unflattening \"key_groups__list_0__map_kms__list_0__map_context__map_foobar__list_0__map_final__map_one_more\": too deeply nested structure",
+		err.Error(),
+	)
+	assert.Nil(t, output)
 }
 
 func TestFlattenTreeBranch(t *testing.T) {
