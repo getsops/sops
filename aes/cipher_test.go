@@ -2,8 +2,12 @@ package aes
 
 import (
 	"bytes"
+	cryptoaes "crypto/aes"
+	"crypto/cipher"
 	"crypto/fips140"
 	"crypto/rand"
+	"encoding/base64"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -19,16 +23,46 @@ func TestDecrypt(t *testing.T) {
 	key := []byte(strings.Repeat("f", 32))
 	message := `ENC[AES256_GCM,data:oYyi,iv:MyIDYbT718JRr11QtBkcj3Dwm4k1aCGZBVeZf0EyV8o=,tag:t5z2Z023Up0kxwCgw1gNxg==,type:str]`
 	decryption, err := NewCipher().Decrypt(message, key, "bar:")
-	if fips140.Enforced() {
-		assert.Error(t, err)
-		return
-	}
 	if err != nil {
 		t.Errorf("%s", err)
 	}
 	if decryption != expected {
 		t.Errorf("Decrypt(\"%s\", \"%s\") == \"%s\", expected %s", message, key, decryption, expected)
 	}
+}
+
+func TestDecryptLegacyGCMPolicy(t *testing.T) {
+	if !fips140.Enforced() {
+		t.Skip("legacy GCM policy applies only in FIPS 140-only mode")
+	}
+
+	key := []byte(strings.Repeat("f", 32))
+	message := `ENC[AES256_GCM,data:oYyi,iv:MyIDYbT718JRr11QtBkcj3Dwm4k1aCGZBVeZf0EyV8o=,tag:t5z2Z023Up0kxwCgw1gNxg==,type:str]`
+	t.Setenv(legacyGCMPolicyEnvironment, "deny")
+	_, err := NewCipher().Decrypt(message, key, "bar:")
+	assert.ErrorIs(t, err, errLegacyGCMDisallowed)
+}
+
+func TestDecryptLegacyGCMWith12ByteIV(t *testing.T) {
+	key := []byte(strings.Repeat("f", 32))
+	iv := bytes.Repeat([]byte("n"), fipsNonceSize)
+	block, err := cryptoaes.NewCipher(key)
+	assert.NoError(t, err)
+
+	var gcm cipher.AEAD
+	fips140.WithoutEnforcement(func() {
+		gcm, err = cipher.NewGCMWithNonceSize(block, len(iv))
+	})
+	assert.NoError(t, err)
+	ciphertext := gcm.Seal(nil, iv, []byte("foo"), []byte("bar:"))
+	message := fmt.Sprintf("ENC[AES256_GCM,data:%s,iv:%s,tag:%s,type:str]",
+		base64.StdEncoding.EncodeToString(ciphertext[:len(ciphertext)-cryptoaes.BlockSize]),
+		base64.StdEncoding.EncodeToString(iv),
+		base64.StdEncoding.EncodeToString(ciphertext[len(ciphertext)-cryptoaes.BlockSize:]))
+
+	decryption, err := NewCipher().Decrypt(message, key, "bar:")
+	assert.NoError(t, err)
+	assert.Equal(t, "foo", decryption)
 }
 
 func TestDecryptFIPS12ByteIV(t *testing.T) {

@@ -627,7 +627,7 @@ func Test_stsSessionName(t *testing.T) {
 func createTestMasterKey(arn string) MasterKey {
 	return MasterKey{
 		Arn:                 arn,
-		credentialsProvider: credentials.NewStaticCredentialsProvider("id", "secret", ""),
+		credentialsProvider: credentials.NewStaticCredentialsProvider("id", "secret-key-for-fips-140", ""),
 		baseEndpoint:        testKMSServerURL,
 	}
 }

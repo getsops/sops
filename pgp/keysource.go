@@ -9,6 +9,7 @@ package pgp // import "github.com/getsops/sops/v3/pgp"
 import (
 	"bytes"
 	"context"
+	"crypto/fips140"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -275,7 +276,11 @@ func (key *MasterKey) Encrypt(dataKey []byte) error {
 func (key *MasterKey) EncryptContext(ctx context.Context, dataKey []byte) error {
 	var errs errSet
 
-	if !key.disableOpenPGP {
+	// The in-process OpenPGP implementation uses algorithms that strict Go
+	// FIPS mode rejects. Keep the established OpenPGP-first behavior in normal
+	// and best-effort modes, but delegate to the configured external GnuPG
+	// binary under strict enforcement.
+	if !key.disableOpenPGP && !fips140.Enforced() {
 		openpgpErr := key.encryptWithOpenPGP(dataKey)
 		if openpgpErr == nil {
 			log.WithField("fingerprint", key.Fingerprint).Info("Encryption succeeded")
@@ -395,7 +400,9 @@ func (key *MasterKey) Decrypt() ([]byte, error) {
 func (key *MasterKey) DecryptContext(ctx context.Context) ([]byte, error) {
 	var errs errSet
 
-	if !key.disableOpenPGP {
+	// See EncryptContext: strict Go FIPS mode must not invoke the in-process
+	// OpenPGP implementation. The existing GnuPG fallback remains available.
+	if !key.disableOpenPGP && !fips140.Enforced() {
 		dataKey, openpgpErr := key.decryptWithOpenPGP()
 		if openpgpErr == nil {
 			log.WithField("fingerprint", key.Fingerprint).Info("Decryption succeeded")

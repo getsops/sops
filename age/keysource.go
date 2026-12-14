@@ -121,6 +121,9 @@ func (e errSet) Error() string {
 // MasterKeyFromRecipient takes a Bech32-encoded age public key, parses it, and
 // returns a new MasterKey.
 func MasterKeyFromRecipient(recipient string) (*MasterKey, error) {
+	if fips140.Enforced() {
+		return nil, ErrFIPS140NotSupported
+	}
 	recipient = strings.TrimSpace(recipient)
 	parsedRecipient, err := parseRecipient(recipient)
 	if err != nil {
@@ -500,6 +503,9 @@ func (key *MasterKey) loadIdentities() (ParsedIdentities, []string, errSet) {
 // parseRecipient attempts to parse a string containing an encoded age public
 // key or a public ssh key.
 func parseRecipient(recipient string) (age.Recipient, error) {
+	if fips140.Enforced() {
+		return nil, ErrFIPS140NotSupported
+	}
 	switch {
 	case strings.HasPrefix(recipient, "age1pq1"):
 		parsedRecipient, err := age.ParseHybridRecipient(recipient)

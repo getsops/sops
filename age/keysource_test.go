@@ -64,6 +64,12 @@ em9PWmRMMTY4aytYTnVZN04yeER5Z2E3TWxWT3JTZWR2ekUKp/HZLy4MzQqoszGk
 
 func TestMasterKeysFromRecipients(t *testing.T) {
 	const otherRecipient = "age1tmaae3ld5vpevmsh5yacsauzx8jetg300mpvc4ugp5zr5l6ssq9sla97ep"
+	if fips140.Enforced() {
+		got, err := MasterKeysFromRecipients(mockRecipient)
+		assert.ErrorIs(t, err, ErrFIPS140NotSupported)
+		assert.Nil(t, got)
+		return
+	}
 
 	t.Run("recipient", func(t *testing.T) {
 		got, err := MasterKeysFromRecipients(mockRecipient)
@@ -109,6 +115,12 @@ func TestMasterKeysFromRecipients(t *testing.T) {
 }
 
 func TestMasterKeyFromRecipient(t *testing.T) {
+	if fips140.Enforced() {
+		got, err := MasterKeyFromRecipient(mockRecipient)
+		assert.ErrorIs(t, err, ErrFIPS140NotSupported)
+		assert.Nil(t, got)
+		return
+	}
 	t.Run("recipient", func(t *testing.T) {
 		got, err := MasterKeyFromRecipient(mockRecipient)
 		assert.NoError(t, err)
@@ -239,12 +251,13 @@ func TestMasterKey_Encrypt(t *testing.T) {
 }
 
 func TestMasterKey_EncryptIfNeeded(t *testing.T) {
-	key, err := MasterKeyFromRecipient(mockRecipient)
-	assert.NoError(t, err)
 	if fips140.Enforced() {
+		key := &MasterKey{Recipient: mockRecipient}
 		assert.ErrorIs(t, key.EncryptIfNeeded([]byte(mockEncryptedKeyPlain)), ErrFIPS140NotSupported)
 		return
 	}
+	key, err := MasterKeyFromRecipient(mockRecipient)
+	assert.NoError(t, err)
 
 	assert.NoError(t, key.EncryptIfNeeded([]byte(mockEncryptedKeyPlain)))
 
