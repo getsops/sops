@@ -7,7 +7,6 @@ package kms // import "github.com/getsops/sops/v3/kms"
 
 import (
 	"context"
-	"crypto/fips140"
 	"encoding/base64"
 	"fmt"
 	"net/http"
@@ -410,9 +409,6 @@ func (key MasterKey) createKMSConfig(ctx context.Context) (*aws.Config, error) {
 		lo.Region = region
 		if key.httpClient != nil {
 			lo.HTTPClient = key.httpClient
-		}
-		if fips140.Enabled() && key.baseEndpoint == "" {
-			lo.UseFIPSEndpoint = aws.FIPSEndpointStateEnabled
 		}
 		return nil
 	})

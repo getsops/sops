@@ -1,7 +1,6 @@
 package version
 
 import (
-	"crypto/fips140"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -29,12 +28,6 @@ func PrintVersion(c *cli.Context) {
 	out := strings.Builder{}
 
 	out.WriteString(fmt.Sprintf("%s %s", c.App.Name, c.App.Version))
-	switch {
-	case fips140.Enforced():
-		out.WriteString(" (FIPS 140-3 enforced)")
-	case fips140.Enabled():
-		out.WriteString(" (FIPS 140-3 enabled)")
-	}
 
 	if c.Bool("disable-version-check") && !c.Bool("check-for-updates") {
 		out.WriteString("\n")
