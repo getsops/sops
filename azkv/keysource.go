@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -19,12 +20,22 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/security/keyvault/azkeys"
 	"github.com/sirupsen/logrus"
 
+	"github.com/getsops/sops/v3/internal"
 	"github.com/getsops/sops/v3/logging"
 )
 
 const (
 	// KeyTypeIdentifier is the string used to identify an Azure Key Vault MasterKey.
 	KeyTypeIdentifier = "azure_kv"
+	// SopsAZKVAllowlist can be set as an environment variable with an
+	// allowlist as a value.
+	SopsAZKVAllowlist = "SOPS_AZKV_ALLOWLIST"
+	// Special value for allowlist that allows all hosts
+	AllowlistAllHosts = internal.AllowlistAllHosts
+	// Special value for allowlist that allows no hosts
+	AllowlistNoHosts = internal.AllowlistNoHosts
+	// Default value of allowlist. Should eventually be changed to "none".
+	AllowlistDefault = AllowlistAllHosts
 )
 
 var (
@@ -36,6 +47,14 @@ var (
 
 func init() {
 	log = logging.NewLogger("AZKV")
+}
+
+func getAllowlist() (internal.AllowList, error) {
+	var allowlistStr = AllowlistDefault
+	if allowlist, ok := os.LookupEnv(SopsAZKVAllowlist); ok && len(allowlist) > 0 {
+		allowlistStr = allowlist
+	}
+	return internal.ParseAllowlistString(allowlistStr, SopsAZKVAllowlist)
 }
 
 // MasterKey is an Azure Key Vault Key used to Encrypt and Decrypt SOPS'
@@ -176,6 +195,11 @@ func (key *MasterKey) ensureKeyHasVersion(ctx context.Context) error {
 		return nil
 	}
 
+	err := key.validate()
+	if err != nil {
+		return err
+	}
+
 	token, err := key.getTokenCredential()
 
 	if err != nil {
@@ -203,6 +227,11 @@ func (key *MasterKey) ensureKeyHasVersion(ctx context.Context) error {
 // EncryptContext takes a SOPS data key, encrypts it with Azure Key Vault, and stores
 // the result in the EncryptedKey field.
 func (key *MasterKey) EncryptContext(ctx context.Context, dataKey []byte) error {
+	err := key.validate()
+	if err != nil {
+		return err
+	}
+
 	token, err := key.getTokenCredential()
 	if err != nil {
 		log.WithFields(logrus.Fields{"key": key.Name, "version": key.Version}).Info("Encryption failed")
@@ -260,6 +289,11 @@ func (key *MasterKey) Decrypt() ([]byte, error) {
 // DecryptContext decrypts the EncryptedKey field with Azure Key Vault and returns
 // the result.
 func (key *MasterKey) DecryptContext(ctx context.Context) ([]byte, error) {
+	err := key.validate()
+	if err != nil {
+		return nil, err
+	}
+
 	token, err := key.getTokenCredential()
 	if err != nil {
 		log.WithFields(logrus.Fields{"key": key.Name, "version": key.Version}).Info("Decryption failed")
@@ -288,6 +322,20 @@ func (key *MasterKey) DecryptContext(ctx context.Context) ([]byte, error) {
 	}
 	log.WithFields(logrus.Fields{"key": key.Name, "version": key.Version}).Info("Decryption succeeded")
 	return resp.KeyOperationResult.Result, nil
+}
+
+// validate checks whether VaultURL can be used.
+func (key *MasterKey) validate() error {
+	// Check allowlist
+	allowlist, err := getAllowlist()
+	if err != nil {
+		return err
+	}
+	if !allowlist.Allows(key.VaultURL) {
+		return fmt.Errorf("Allowlist does not allow %q", key.VaultURL)
+	}
+
+	return nil
 }
 
 // NeedsRotation returns whether the data key needs to be rotated or not.
