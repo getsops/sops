@@ -28,7 +28,7 @@ destination_rules:
 		RootPath:   dir,
 		Recursive:  true,
 	}
-	assert.NoError(t, Run(opts))
+	assert.ErrorIs(t, Run(opts), config.ErrNoMatchingDestination)
 
 	opts.Recursive = false
 	assert.ErrorIs(t, Run(opts), config.ErrNoMatchingDestination)
