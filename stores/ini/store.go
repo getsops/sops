@@ -31,6 +31,7 @@ func (store Store) encodeTree(branches sops.TreeBranches) ([]byte, error) {
 		AllowShadows:           true,
 		// Keep identical repeated values too; they are separate INI entries.
 		AllowDuplicateShadowValues: true,
+		PreserveEmptyShadowValues:  true,
 	})
 	iniFile.DeleteSection(ini.DefaultSection)
 	for _, branch := range branches {
@@ -114,6 +115,7 @@ func (store Store) treeBranchesFromIni(in []byte) (sops.TreeBranches, error) {
 		AllowNonUniqueSections:     true,
 		AllowShadows:               true,
 		AllowDuplicateShadowValues: true,
+		PreserveEmptyShadowValues:  true,
 	}, in)
 	if err != nil {
 		return nil, err
