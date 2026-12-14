@@ -15,15 +15,16 @@ const notBinaryHint = ("This is likely not an encrypted binary file?" +
 	" If not, use --output-type to select the correct output type.")
 
 type decryptOpts struct {
-	Cipher          sops.Cipher
-	InputStore      sops.Store
-	OutputStore     sops.Store
-	InputPath       string
-	ReadFromStdin   bool
-	IgnoreMAC       bool
-	Extract         []interface{}
-	KeyServices     []keyservice.KeyServiceClient
-	DecryptionOrder []string
+	Cipher                    sops.Cipher
+	InputStore                sops.Store
+	OutputStore               sops.Store
+	InputPath                 string
+	ReadFromStdin             bool
+	IgnoreMAC                 bool
+	Extract                   []interface{}
+	KeyServices               []keyservice.KeyServiceClient
+	DecryptionOrder           []string
+	AcceptUnencryptedComments bool
 }
 
 func decryptTree(opts decryptOpts) (tree *sops.Tree, err error) {
@@ -40,11 +41,12 @@ func decryptTree(opts decryptOpts) (tree *sops.Tree, err error) {
 	}
 
 	_, err = common.DecryptTree(common.DecryptTreeOpts{
-		Cipher:          opts.Cipher,
-		IgnoreMac:       opts.IgnoreMAC,
-		Tree:            tree,
-		KeyServices:     opts.KeyServices,
-		DecryptionOrder: opts.DecryptionOrder,
+		Cipher:                    opts.Cipher,
+		IgnoreMac:                 opts.IgnoreMAC,
+		Tree:                      tree,
+		KeyServices:               opts.KeyServices,
+		DecryptionOrder:           opts.DecryptionOrder,
+		AcceptUnencryptedComments: opts.AcceptUnencryptedComments,
 	})
 	if err != nil {
 		return nil, err
