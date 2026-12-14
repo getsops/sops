@@ -13,6 +13,9 @@ import (
 const mapSeparator = "__map_"
 const listSeparator = "__list_"
 
+// Maximum depth for metadata
+const maxDepth = 8
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Unflatten
 
@@ -181,6 +184,9 @@ func unflattenTreeBranch(branch sops.TreeBranch) (sops.TreeBranch, error) {
 		}
 		if key, ok := item.Key.(string); ok {
 			tokens := tokenize(key)
+			if len(tokens) > maxDepth {
+				return nil, fmt.Errorf("Error while unflattening %q: too deeply nested structure", key)
+			}
 			err := place(&item.Value, tokens, root)
 			if err != nil {
 				return nil, fmt.Errorf("Error while unflattening %q: %w", key, err)
