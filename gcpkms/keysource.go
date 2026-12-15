@@ -16,6 +16,7 @@ import (
 	"google.golang.org/api/option"
 	"google.golang.org/grpc"
 
+	"github.com/getsops/sops/v3/cache"
 	"github.com/getsops/sops/v3/logging"
 )
 
@@ -357,8 +358,8 @@ func (key *MasterKey) newKMSClient(ctx context.Context) (*kms.KeyManagementClien
 // It returns an error and a nil byte slice if the file cannot be read.
 func getGoogleCredentials() ([]byte, error) {
 	if defaultCredentials, ok := os.LookupEnv(SopsGoogleCredentialsEnv); ok && len(defaultCredentials) > 0 {
-		if _, err := os.Stat(defaultCredentials); err == nil {
-			return os.ReadFile(defaultCredentials)
+		if _, err := cache.Stat(defaultCredentials); err == nil {
+			return cache.ReadFile(defaultCredentials)
 		}
 		return []byte(defaultCredentials), nil
 	}

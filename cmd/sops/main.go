@@ -33,6 +33,7 @@ import (
 	publishcmd "github.com/getsops/sops/v3/cmd/sops/subcommand/publish"
 	"github.com/getsops/sops/v3/cmd/sops/subcommand/updatekeys"
 	"github.com/getsops/sops/v3/config"
+	"github.com/getsops/sops/v3/cache"
 	"github.com/getsops/sops/v3/gcpkms"
 	"github.com/getsops/sops/v3/hckms"
 	"github.com/getsops/sops/v3/hcvault"
@@ -75,6 +76,16 @@ func warnMoreThanOnePositionalArgument(c *cli.Context) {
 }
 
 func main() {
+	cache.Enable()
+	defer cache.Clear()
+	logrus.RegisterExitHandler(cache.Clear)
+	cli.OsExiter = func(exitCode int) {
+		cache.Clear()
+		os.Exit(exitCode)
+	}
+
+	cache.SetTTL(0)
+
 	cli.VersionPrinter = version.PrintVersion
 	app := cli.NewApp()
 
