@@ -26,7 +26,13 @@ func (store *Store) Name() string {
 }
 
 func (store Store) encodeTree(branches sops.TreeBranches) ([]byte, error) {
-	iniFile := ini.Empty(ini.LoadOptions{AllowNonUniqueSections: true})
+	iniFile := ini.Empty(ini.LoadOptions{
+		AllowNonUniqueSections: true,
+		AllowShadows:           true,
+		// Keep identical repeated values too; they are separate INI entries.
+		AllowDuplicateShadowValues: true,
+		PreserveEmptyShadowValues:  true,
+	})
 	iniFile.DeleteSection(ini.DefaultSection)
 	for _, branch := range branches {
 		for _, item := range branch {
@@ -42,26 +48,29 @@ func (store Store) encodeTree(branches sops.TreeBranches) ([]byte, error) {
 				return nil, fmt.Errorf("Error encoding section: Section values should always be TreeBranches")
 			}
 
-			first := 0
-			if len(itemTree) > 0 {
-				if sectionComment, ok := itemTree[0].Key.(sops.Comment); ok {
-					section.Comment = sectionComment.Value
-					first = 1
-				}
-			}
-
 			var lastItem *ini.Key
-			for i := first; i < len(itemTree); i++ {
-				keyVal := itemTree[i]
+			lastItemHasComment := false
+			for _, keyVal := range itemTree {
 				if comment, ok := keyVal.Key.(sops.Comment); ok {
 					if lastItem != nil {
-						lastItem.Comment = comment.Value
+						if lastItemHasComment {
+							lastItem.Comment += "\n"
+						}
+						lastItem.Comment += iniComment(comment.Value)
+						lastItemHasComment = true
+					} else {
+						if lastItemHasComment {
+							section.Comment += "\n"
+						}
+						section.Comment += iniComment(comment.Value)
+						lastItemHasComment = true
 					}
 				} else {
 					lastItem, err = section.NewKey(keyVal.Key.(string), stores.ValToString(keyVal.Value))
 					if err != nil {
 						return nil, fmt.Errorf("Error encoding key: %s", err)
 					}
+					lastItemHasComment = false
 				}
 			}
 		}
@@ -71,11 +80,28 @@ func (store Store) encodeTree(branches sops.TreeBranches) ([]byte, error) {
 	return buffer.Bytes(), nil
 }
 
+// iniComment prepares a comment for the INI library. When writing, the
+// library looks at the first character of every comment line, and panics if a
+// line is empty. Such lines show up for example when a comment block starts
+// with a line that only has a comment character, like ';'.
+func iniComment(comment string) string {
+	lines := strings.Split(comment, ini.LineBreak)
+	for i, line := range lines {
+		if line == "" {
+			lines[i] = ";"
+		} else if i == 0 {
+			lines[i] = "; " + line
+		}
+	}
+	return strings.Join(lines, ini.LineBreak)
+}
+
 func (store Store) stripCommentChar(comment string) string {
+	// Remove comment character + a single optional space.
 	if strings.HasPrefix(comment, ";") {
-		comment = strings.TrimLeft(comment, "; ")
+		comment = strings.TrimPrefix(strings.TrimPrefix(comment, ";"), " ")
 	} else if strings.HasPrefix(comment, "#") {
-		comment = strings.TrimLeft(comment, "# ")
+		comment = strings.TrimPrefix(strings.TrimPrefix(comment, "#"), " ")
 	}
 	return comment
 }
@@ -85,7 +111,12 @@ func (store Store) iniFromTreeBranches(branches sops.TreeBranches) ([]byte, erro
 }
 
 func (store Store) treeBranchesFromIni(in []byte) (sops.TreeBranches, error) {
-	iniFile, err := ini.LoadSources(ini.LoadOptions{AllowNonUniqueSections: true}, in)
+	iniFile, err := ini.LoadSources(ini.LoadOptions{
+		AllowNonUniqueSections:     true,
+		AllowShadows:               true,
+		AllowDuplicateShadowValues: true,
+		PreserveEmptyShadowValues:  true,
+	}, in)
 	if err != nil {
 		return nil, err
 	}
@@ -107,24 +138,30 @@ func (store Store) treeItemFromSection(section *ini.Section) (sops.TreeItem, err
 	var items sops.TreeBranch
 
 	if section.Comment != "" {
-		items = append(items, sops.TreeItem{
-			Key: sops.Comment{
-				Value: store.stripCommentChar(section.Comment),
-			},
-			Value: nil,
-		})
-	}
-
-	for _, key := range section.Keys() {
-		item := sops.TreeItem{Key: key.Name(), Value: key.Value()}
-		items = append(items, item)
-		if key.Comment != "" {
+		for _, line := range strings.Split(section.Comment, ini.LineBreak) {
 			items = append(items, sops.TreeItem{
 				Key: sops.Comment{
-					Value: store.stripCommentChar(key.Comment),
+					Value: store.stripCommentChar(line),
 				},
 				Value: nil,
 			})
+		}
+	}
+
+	for _, key := range section.Keys() {
+		for _, value := range key.ValueWithShadows() {
+			item := sops.TreeItem{Key: key.Name(), Value: value}
+			items = append(items, item)
+		}
+		if key.Comment != "" {
+			for _, line := range strings.Split(key.Comment, ini.LineBreak) {
+				items = append(items, sops.TreeItem{
+					Key: sops.Comment{
+						Value: store.stripCommentChar(line),
+					},
+					Value: nil,
+				})
+			}
 		}
 	}
 	sectionItem.Value = items

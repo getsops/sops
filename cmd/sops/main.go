@@ -86,7 +86,7 @@ func main() {
 		},
 		cli.StringSliceFlag{
 			Name:   "keyservice",
-			Usage:  "Specify the key services to use in addition to the local one. Can be specified more than once. Syntax: protocol://address. Example: tcp://myserver.com:5000",
+			Usage:  "Specify the key services to use in addition to the local one. Can be specified more than once. Syntax: protocol://address. Example: unix:///home/myuser/sops.sock",
 			EnvVar: "SOPS_KEYSERVICE",
 		},
 	}
@@ -482,7 +482,7 @@ func main() {
 				},
 				cli.StringFlag{
 					Name:  "address, addr",
-					Usage: "address to listen on, e.g. '127.0.0.1:5000' or '/tmp/sops.sock'",
+					Usage: "address to listen on, e.g. '127.0.0.1:5000' or '/home/myuser/sops.sock'",
 					Value: "127.0.0.1:5000",
 				},
 				cli.BoolFlag{
@@ -2417,15 +2417,24 @@ func parseTreePath(arg string) ([]interface{}, error) {
 			return nil, fmt.Errorf("component %s doesn't end with ]", component)
 		}
 		component = component[:len(component)-1]
+		if component == "" {
+			return nil, fmt.Errorf("empty path component")
+		}
 		if component[0] == byte('"') || component[0] == byte('\'') {
 			// The component is a string
+			if len(component) < 2 {
+				return nil, fmt.Errorf("component %s has an unterminated string", component)
+			}
 			component = component[1 : len(component)-1]
 			path = append(path, component)
 		} else {
-			// The component must be a number
+			// The component must be a non-negative number
 			i, err := strconv.Atoi(component)
 			if err != nil {
 				return nil, err
+			}
+			if i < 0 {
+				return nil, fmt.Errorf("negative index %d is not supported", i)
 			}
 			path = append(path, i)
 		}
