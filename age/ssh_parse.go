@@ -11,6 +11,7 @@
 package age
 
 import (
+	"crypto/fips140"
 	"fmt"
 	"io"
 	"os"
@@ -46,6 +47,9 @@ func readPublicKeyFile(privateKeyPath string) (ssh.PublicKey, error) {
 // private key file. If the private key file is encrypted, it will configure
 // the identity to prompt for a passphrase.
 func parseSSHIdentityFromPrivateKeyFile(keyPath string) (age.Identity, error) {
+	if fips140.Enforced() {
+		return nil, ErrFIPS140NotSupported
+	}
 	keyFile, err := os.Open(keyPath)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open file: %w", err)

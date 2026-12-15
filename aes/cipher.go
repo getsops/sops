@@ -6,9 +6,11 @@ package aes //import "github.com/getsops/sops/v3/aes"
 import (
 	cryptoaes "crypto/aes"
 	"crypto/cipher"
+	"crypto/fips140"
 	"crypto/rand"
 	"encoding/base64"
 	"fmt"
+	"os"
 	"regexp"
 	"strconv"
 	"time"
@@ -31,7 +33,13 @@ type encryptedValue struct {
 	datatype string
 }
 
-const nonceSize int = 32
+const (
+	nonceSize                  int = 32
+	fipsNonceSize              int = 12
+	legacyGCMPolicyEnvironment     = "SOPS_FIPS_LEGACY_GCM"
+)
+
+var errLegacyGCMDisallowed = fmt.Errorf("legacy AES-GCM ciphertext uses a caller-provided IV and is disallowed by %s=deny", legacyGCMPolicyEnvironment)
 
 type stashKey struct {
 	additionalData string
@@ -90,15 +98,49 @@ func (c Cipher) Decrypt(ciphertext string, key []byte, additionalData string) (p
 		return nil, err
 	}
 
-	gcm, err := cipher.NewGCMWithNonceSize(aescipher, len(encryptedValue.iv))
+	var gcm cipher.AEAD
+	var nonce, data []byte
+	if len(encryptedValue.iv) == fipsNonceSize {
+		gcm, err = cipher.NewGCMWithRandomNonce(aescipher)
+		data = append(encryptedValue.iv, append(encryptedValue.data, encryptedValue.tag...)...)
+		if err != nil {
+			return nil, err
+		}
+		decryptedBytes, randomNonceErr := gcm.Open(nil, nil, data, []byte(additionalData))
+		if randomNonceErr == nil {
+			return c.decryptValue(decryptedBytes, encryptedValue, additionalData)
+		}
+
+		// Historical SOPS values may use the standard 12-byte GCM nonce with
+		// caller-provided-IV semantics. A successful random-nonce decrypt is
+		// unambiguous; otherwise preserve the legacy read path unless strict
+		// policy explicitly rejects it.
+		if fips140.Enforced() && legacyGCMDisallowed() {
+			return nil, errLegacyGCMDisallowed
+		}
+		gcm, err = newLegacyGCM(aescipher, len(encryptedValue.iv))
+		nonce = encryptedValue.iv
+		data = append(encryptedValue.data, encryptedValue.tag...)
+	} else {
+		if fips140.Enforced() && legacyGCMDisallowed() {
+			return nil, errLegacyGCMDisallowed
+		}
+		gcm, err = newLegacyGCM(aescipher, len(encryptedValue.iv))
+		nonce = encryptedValue.iv
+		data = append(encryptedValue.data, encryptedValue.tag...)
+	}
 	if err != nil {
 		return nil, err
 	}
-	data := append(encryptedValue.data, encryptedValue.tag...)
-	decryptedBytes, err := gcm.Open(nil, encryptedValue.iv, data, []byte(additionalData))
+
+	decryptedBytes, err := gcm.Open(nil, nonce, data, []byte(additionalData))
 	if err != nil {
 		return nil, fmt.Errorf("Could not decrypt with AES_GCM: %s", err)
 	}
+	return c.decryptValue(decryptedBytes, encryptedValue, additionalData)
+}
+
+func (c Cipher) decryptValue(decryptedBytes []byte, encryptedValue *encryptedValue, additionalData string) (plaintext interface{}, err error) {
 	decryptedValue := string(decryptedBytes)
 	switch encryptedValue.datatype {
 	case "str":
@@ -124,6 +166,27 @@ func (c Cipher) Decrypt(ciphertext string, key []byte, additionalData string) (p
 	return plaintext, err
 }
 
+// legacyGCMDisallowed reports whether strict FIPS mode must reject SOPS values
+// encrypted with a caller-provided GCM IV. Legacy decryption remains allowed by
+// default to preserve access to existing SOPS files. New encryption never uses
+// this compatibility path.
+func legacyGCMDisallowed() bool {
+	return os.Getenv(legacyGCMPolicyEnvironment) == "deny"
+}
+
+// newLegacyGCM creates the GCM implementation required for legacy SOPS
+// ciphertext. Go's strict FIPS mode disallows caller-provided IVs, so this
+// narrowly scoped compatibility read bypasses enforcement only when necessary.
+func newLegacyGCM(aescipher cipher.Block, nonceSize int) (gcm cipher.AEAD, err error) {
+	if fips140.Enforced() {
+		fips140.WithoutEnforcement(func() {
+			gcm, err = cipher.NewGCMWithNonceSize(aescipher, nonceSize)
+		})
+		return gcm, err
+	}
+	return cipher.NewGCMWithNonceSize(aescipher, nonceSize)
+}
+
 func isEmpty(value interface{}) bool {
 	switch value := value.(type) {
 	case string:
@@ -146,17 +209,22 @@ func (c Cipher) Encrypt(plaintext interface{}, key []byte, additionalData string
 	if err != nil {
 		return "", fmt.Errorf("Could not initialize AES GCM encryption cipher: %s", err)
 	}
+	var gcm cipher.AEAD
 	var iv []byte
-	if stash, ok := c.stash[stashKey{plaintext: plaintext, additionalData: additionalData}]; !ok {
-		iv = make([]byte, nonceSize)
-		_, err = rand.Read(iv)
-		if err != nil {
-			return "", fmt.Errorf("Could not generate random bytes for IV: %s", err)
-		}
+	if fips140.Enabled() {
+		gcm, err = cipher.NewGCMWithRandomNonce(aescipher)
 	} else {
-		iv = stash
+		if stash, ok := c.stash[stashKey{plaintext: plaintext, additionalData: additionalData}]; !ok {
+			iv = make([]byte, nonceSize)
+			_, err = rand.Read(iv)
+			if err != nil {
+				return "", fmt.Errorf("Could not generate random bytes for IV: %s", err)
+			}
+		} else {
+			iv = stash
+		}
+		gcm, err = cipher.NewGCMWithNonceSize(aescipher, nonceSize)
 	}
-	gcm, err := cipher.NewGCMWithNonceSize(aescipher, nonceSize)
 	if err != nil {
 		return "", fmt.Errorf("Could not create GCM: %s", err)
 	}
@@ -194,6 +262,10 @@ func (c Cipher) Encrypt(plaintext interface{}, key []byte, additionalData string
 		return "", fmt.Errorf("Value to encrypt has unsupported type %T", value)
 	}
 	out := gcm.Seal(nil, iv, plainBytes, []byte(additionalData))
+	if fips140.Enabled() {
+		iv = out[:fipsNonceSize]
+		out = out[fipsNonceSize:]
+	}
 	return fmt.Sprintf("ENC[AES256_GCM,data:%s,iv:%s,tag:%s,type:%s]",
 		base64.StdEncoding.EncodeToString(out[:len(out)-cryptoaes.BlockSize]),
 		base64.StdEncoding.EncodeToString(iv),

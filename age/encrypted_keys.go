@@ -14,6 +14,7 @@ package age
 import (
 	"bufio"
 	"bytes"
+	"crypto/fips140"
 	"crypto/sha256"
 	"encoding/base32"
 	"errors"
@@ -59,6 +60,9 @@ func (i *EncryptedIdentity) Unwrap(stanzas []*age.Stanza) (fileKey []byte, err e
 }
 
 func (i *EncryptedIdentity) decrypt() error {
+	if fips140.Enforced() {
+		return ErrFIPS140NotSupported
+	}
 	d, err := age.Decrypt(bytes.NewReader(i.Contents), &LazyScryptIdentity{i.Passphrase})
 	if e := new(age.NoIdentityMatchError); errors.As(err, &e) {
 		// ScryptIdentity returns ErrIncorrectIdentity for an incorrect

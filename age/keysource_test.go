@@ -1,6 +1,7 @@
 package age
 
 import (
+	"crypto/fips140"
 	"fmt"
 	"io"
 	"os"
@@ -89,6 +90,12 @@ func captureAgeLogs(t *testing.T) *test.Hook {
 
 func TestMasterKeysFromRecipients(t *testing.T) {
 	const otherRecipient = "age1tmaae3ld5vpevmsh5yacsauzx8jetg300mpvc4ugp5zr5l6ssq9sla97ep"
+	if fips140.Enforced() {
+		got, err := MasterKeysFromRecipients(mockRecipient)
+		assert.ErrorIs(t, err, ErrFIPS140NotSupported)
+		assert.Nil(t, got)
+		return
+	}
 
 	t.Run("recipient", func(t *testing.T) {
 		got, err := MasterKeysFromRecipients(mockRecipient)
@@ -134,6 +141,12 @@ func TestMasterKeysFromRecipients(t *testing.T) {
 }
 
 func TestMasterKeyFromRecipient(t *testing.T) {
+	if fips140.Enforced() {
+		got, err := MasterKeyFromRecipient(mockRecipient)
+		assert.ErrorIs(t, err, ErrFIPS140NotSupported)
+		assert.Nil(t, got)
+		return
+	}
 	t.Run("recipient", func(t *testing.T) {
 		got, err := MasterKeyFromRecipient(mockRecipient)
 		assert.NoError(t, err)
@@ -174,6 +187,11 @@ func TestMasterKeyFromRecipient(t *testing.T) {
 }
 
 func TestParsedIdentities_Import(t *testing.T) {
+	if fips140.Enforced() {
+		i := make(ParsedIdentities, 0)
+		assert.ErrorIs(t, i.Import(mockIdentity, mockOtherIdentity, mockHybridIdentity), ErrFIPS140NotSupported)
+		return
+	}
 	i := make(ParsedIdentities, 0)
 	assert.NoError(t, i.Import(mockIdentity, mockOtherIdentity, mockHybridIdentity))
 	assert.Len(t, i, 3)
@@ -183,6 +201,9 @@ func TestParsedIdentities_Import(t *testing.T) {
 }
 
 func TestParsedIdentities_ApplyToMasterKey(t *testing.T) {
+	if fips140.Enforced() {
+		t.Skip("age identity import is not supported in FIPS 140-only mode")
+	}
 	i := make(ParsedIdentities, 0)
 	assert.NoError(t, i.Import(mockIdentity, mockOtherIdentity))
 
@@ -192,6 +213,11 @@ func TestParsedIdentities_ApplyToMasterKey(t *testing.T) {
 }
 
 func TestMasterKey_Encrypt(t *testing.T) {
+	if fips140.Enforced() {
+		key := &MasterKey{Recipient: mockRecipient}
+		assert.ErrorIs(t, key.Encrypt([]byte(mockEncryptedKeyPlain)), ErrFIPS140NotSupported)
+		return
+	}
 	mockParsedRecipient, err := parseRecipient(mockRecipient)
 	assert.NoError(t, err)
 	mockSshParsedRecipient, err := parseRecipient(mockSshRecipient)
@@ -301,6 +327,11 @@ func TestMasterKey_Encrypt(t *testing.T) {
 }
 
 func TestMasterKey_EncryptIfNeeded(t *testing.T) {
+	if fips140.Enforced() {
+		key := &MasterKey{Recipient: mockRecipient}
+		assert.ErrorIs(t, key.EncryptIfNeeded([]byte(mockEncryptedKeyPlain)), ErrFIPS140NotSupported)
+		return
+	}
 	key, err := MasterKeyFromRecipient(mockRecipient)
 	assert.NoError(t, err)
 
@@ -319,6 +350,12 @@ func TestMasterKey_EncryptedDataKey(t *testing.T) {
 }
 
 func TestMasterKey_Decrypt(t *testing.T) {
+	if fips140.Enforced() {
+		key := &MasterKey{EncryptedKey: mockEncryptedKey}
+		_, err := key.Decrypt()
+		assert.ErrorIs(t, err, ErrFIPS140NotSupported)
+		return
+	}
 	t.Run("parsed identities", func(t *testing.T) {
 		key := &MasterKey{EncryptedKey: mockEncryptedKey}
 		var ids ParsedIdentities
@@ -473,6 +510,9 @@ func TestMasterKey_Decrypt(t *testing.T) {
 }
 
 func TestMasterKey_EncryptDecrypt_RoundTrip(t *testing.T) {
+	if fips140.Enforced() {
+		t.Skip("age is not supported in FIPS 140-only mode")
+	}
 	encryptKey, err := MasterKeyFromRecipient(mockRecipient)
 	assert.NoError(t, err)
 
@@ -514,6 +554,9 @@ func TestMasterKey_ToMap(t *testing.T) {
 }
 
 func TestMasterKey_loadIdentities(t *testing.T) {
+	if fips140.Enforced() {
+		t.Skip("age is not supported in FIPS 140-only mode")
+	}
 	t.Run(SopsAgeKeyEnv, func(t *testing.T) {
 		tmpDir := t.TempDir()
 		// Overwrite to ensure local config is not picked up by tests
@@ -807,6 +850,9 @@ func TestUserConfigDir(t *testing.T) {
 }
 
 func TestMasterKey_Identities_Passphrase(t *testing.T) {
+	if fips140.Enforced() {
+		t.Skip("age is not supported in FIPS 140-only mode")
+	}
 	t.Run(SopsAgeKeyEnv, func(t *testing.T) {
 		overwriteUserConfigDir(t, t.TempDir())
 		key := &MasterKey{EncryptedKey: mockEncryptedKey}
