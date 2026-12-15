@@ -730,6 +730,10 @@ func main() {
 					Name:  "yes, y",
 					Usage: `pre-approve all changes and run non-interactively`,
 				},
+				cli.BoolFlag{
+					Name:  "reorder",
+					Usage: "update the file when only the recipient order within a key type changes",
+				},
 				cli.StringFlag{
 					Name:  "input-type",
 					Usage: "currently ini, json, yaml, dotenv and binary are supported. If not set, sops will use the file's extension to determine the type",
@@ -756,6 +760,7 @@ func main() {
 						ShamirThreshold: c.Int("shamir-secret-sharing-threshold"),
 						KeyServices:     keyservices(c),
 						Interactive:     !c.Bool("yes"),
+						Reorder:         c.Bool("reorder"),
 						ConfigPath:      configPath,
 						InputType:       c.String("input-type"),
 					})

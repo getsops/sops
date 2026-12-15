@@ -6,10 +6,85 @@ import (
 	"testing"
 
 	"github.com/getsops/sops/v3"
+	"github.com/getsops/sops/v3/age"
 	. "github.com/getsops/sops/v3/cmd/sops/formats"
 	"github.com/getsops/sops/v3/config"
+	"github.com/getsops/sops/v3/pgp"
 	"github.com/stretchr/testify/assert"
 )
+
+func TestDiffKeyGroupsOrder(t *testing.T) {
+	first := &age.MasterKey{Recipient: "first"}
+	second := &age.MasterKey{Recipient: "second"}
+	pgpKey := &pgp.MasterKey{Fingerprint: "fingerprint"}
+	tests := []struct {
+		name           string
+		ours, theirs   []sops.KeyGroup
+		compareOrder   bool
+		orderChanged   bool
+		added, removed int
+	}{
+		{
+			name:         "same order with distinct key instances",
+			ours:         []sops.KeyGroup{{first, second}},
+			theirs:       []sops.KeyGroup{{&age.MasterKey{Recipient: "first"}, second}},
+			compareOrder: true,
+		},
+		{
+			name:   "order-only change ignored by default",
+			ours:   []sops.KeyGroup{{first, second}},
+			theirs: []sops.KeyGroup{{second, first}},
+		},
+		{
+			name:         "within-type order changed",
+			ours:         []sops.KeyGroup{{first, pgpKey, second}},
+			theirs:       []sops.KeyGroup{{second, first, pgpKey}},
+			compareOrder: true,
+			orderChanged: true,
+		},
+		{
+			name:         "relative order between types is not persisted",
+			ours:         []sops.KeyGroup{{first, pgpKey, second}},
+			theirs:       []sops.KeyGroup{{pgpKey, first, second}},
+			compareOrder: true,
+		},
+		{
+			name:         "replacement is a membership change",
+			ours:         []sops.KeyGroup{{first}},
+			theirs:       []sops.KeyGroup{{second}},
+			compareOrder: true,
+			added:        1, removed: 1,
+		},
+		{
+			name:         "extra duplicate is not an order change",
+			ours:         []sops.KeyGroup{{first, second}},
+			theirs:       []sops.KeyGroup{{first, first, second}},
+			compareOrder: true,
+		},
+		{
+			name:         "different multiplicity is not an order change",
+			ours:         []sops.KeyGroup{{first, first, second}},
+			theirs:       []sops.KeyGroup{{first, second, second}},
+			compareOrder: true,
+		},
+		{
+			name:         "new group is a membership change",
+			theirs:       []sops.KeyGroup{{first}},
+			compareOrder: true,
+			added:        1,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			diffs := DiffKeyGroups(tt.ours, tt.theirs, tt.compareOrder)
+			if assert.Len(t, diffs, 1) {
+				assert.Equal(t, tt.orderChanged, diffs[0].OrderChanged)
+				assert.Len(t, diffs[0].Added, tt.added)
+				assert.Len(t, diffs[0].Removed, tt.removed)
+			}
+		})
+	}
+}
 
 func TestLoadEncryptedFileNotSopsFile(t *testing.T) {
 	store := StoreForFormat(Json, config.NewStoresConfig())

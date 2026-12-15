@@ -19,6 +19,7 @@ type Opts struct {
 	KeyServices     []keyservice.KeyServiceClient
 	DecryptionOrder []string
 	Interactive     bool
+	Reorder         bool
 	ConfigPath      string
 	InputType       string
 }
@@ -59,11 +60,12 @@ func updateFile(opts Opts) error {
 		return fmt.Errorf("The config file %s does not contain any creation rule", opts.ConfigPath)
 	}
 
-	diffs := common.DiffKeyGroups(tree.Metadata.KeyGroups, conf.KeyGroups)
+	diffs := common.DiffKeyGroups(tree.Metadata.KeyGroups, conf.KeyGroups, opts.Reorder)
 	keysWillChange := false
 	for _, diff := range diffs {
-		if len(diff.Added) > 0 || len(diff.Removed) > 0 {
+		if len(diff.Added) > 0 || len(diff.Removed) > 0 || diff.OrderChanged {
 			keysWillChange = true
+			break
 		}
 	}
 
