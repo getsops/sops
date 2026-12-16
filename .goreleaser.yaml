@@ -271,6 +271,7 @@ changelog:
 # xref: https://goreleaser.com/customization/release/
 release:
   prerelease: auto
+  draft: true  # Other CI jobs also add files to the release, so we cannot let goreleaser undraft the release before that's done
   header: |
     ## Installation
 
