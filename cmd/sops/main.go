@@ -487,7 +487,7 @@ func main() {
 				},
 				cli.BoolFlag{
 					Name:  "prompt",
-					Usage: "Prompt user to confirm every incoming request",
+					Usage: "Prompt user to confirm before returning the result of a successful encryption or decryption operation",
 				},
 				cli.BoolFlag{
 					Name:  "verbose",
