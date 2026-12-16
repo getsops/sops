@@ -2,6 +2,7 @@ package exec
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -23,8 +24,75 @@ func init() {
 	log = logging.NewLogger("EXEC")
 }
 
+type ExecArgsMode int
+
+const (
+	ExecArgsModeString ExecArgsMode = iota
+	ExecArgsModeArgv
+	ExecArgsModeSubshell
+)
+
+type ExecArgs struct {
+	File string
+	Mode ExecArgsMode
+	Command string
+	Argv []string
+}
+
+func ParseExecArgs(args []string, allowSubshell bool) (ExecArgs, error) {
+	if len(args) == 0 {
+		return ExecArgs{}, errors.New("error: missing file to decrypt")
+	}
+	parsed := ExecArgs{File: args[0]}
+	switch {
+	case len(args) == 1:
+		if !allowSubshell {
+			return ExecArgs{}, errors.New("error: missing command to execute")
+		}
+		parsed.Mode = ExecArgsModeSubshell
+	case args[1] == "--":
+		if len(args) == 2 {
+			if !allowSubshell {
+				return ExecArgs{}, errors.New("error: missing command to execute after '--'")
+			}
+			parsed.Mode = ExecArgsModeSubshell
+		} else {
+			parsed.Mode = ExecArgsModeArgv
+			parsed.Argv = args[2:]
+		}
+	case len(args) == 2:
+		parsed.Mode = ExecArgsModeString
+		parsed.Command = args[1]
+	default:
+		return ExecArgs{}, errors.New("error: too many positional arguments; if the command takes arguments, separate it from the file with a '--' separator")
+	}
+	return parsed, nil
+}
+
+func DefaultShell() string {
+	if shell := os.Getenv("SHELL"); shell != "" {
+		return shell
+	}
+	if runtime.GOOS == "windows" {
+		return "cmd.exe"
+	}
+	return "/bin/sh"
+}
+
+func directArgv(opts ExecOpts, shell string) []string {
+	if opts.Subshell {
+		return []string{shell}
+	}
+	if len(opts.Argv) > 0 {
+		return opts.Argv
+	}
+	return nil
+}
+
 type ExecOpts struct {
-	Command     string
+	Command string
+	Argv []string
+	Subshell    bool
 	Plaintext   []byte
 	Background  bool
 	SameProcess bool
@@ -112,8 +180,14 @@ func ExecWithFile(opts ExecOpts) error {
 	env = append(env, userEnv...)
 	env = append(env, opts.Env...)
 
-	placeholdered := strings.Replace(opts.Command, "{}", filename, -1)
-	cmd := BuildCommand(placeholdered)
+	cmd := BuildCommand(strings.Replace(opts.Command, "{}", filename, -1))
+	if len(opts.Argv) > 0 {
+		argv := make([]string, len(opts.Argv))
+		for i, arg := range opts.Argv {
+			argv[i] = strings.Replace(arg, "{}", filename, -1)
+		}
+		cmd = BuildCommandArgv(argv)
+	}
 	cmd.Env = env
 
 	if opts.Background {
@@ -136,6 +210,12 @@ func ExecWithEnv(opts ExecOpts) error {
 
 	if runtime.GOOS == "windows" && opts.SameProcess {
 		return fmt.Errorf("The --same-process flag is not supported on Windows")
+	}
+
+	var shell string
+	if opts.Subshell {
+		shell = DefaultShell()
+		fmt.Fprintf(os.Stderr, "Starting subshell %s, use `exit` to exit the subshell\n", shell)
 	}
 
 	var env []string
@@ -164,10 +244,16 @@ func ExecWithEnv(opts ExecOpts) error {
 		}
 
 		// Note that the call does NOT return, unless an error happens.
+		if argv := directArgv(opts, shell); argv != nil {
+			return ExecSyscallArgv(argv, env)
+		}
 		return ExecSyscall(opts.Command, env)
 	}
 
 	cmd := BuildCommand(opts.Command)
+	if argv := directArgv(opts, shell); argv != nil {
+		cmd = BuildCommandArgv(argv)
+	}
 	cmd.Env = env
 
 	if opts.Background {
