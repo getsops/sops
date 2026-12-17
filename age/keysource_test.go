@@ -2,18 +2,23 @@ package age
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/sirupsen/logrus"
+	"github.com/sirupsen/logrus/hooks/test"
 	"github.com/stretchr/testify/assert"
 )
 
 const (
 	// mockRecipient is a mock age recipient, it matches mockIdentity.
 	mockRecipient string = "age1lzd99uklcjnc0e7d860axevet2cz99ce9pq6tzuzd05l5nr28ams36nvun"
+	// mockTagRecipient is a mock age tagged recipient.
+	mockTagRecipient string = "age1tag1qv0h7q4p5zr5g0cy8rduxr8twtjgu2td4ufsyjgmrgm4zv655fk2v24507v"
 	// mockIdentity is a mock age identity.
 	mockIdentity string = "AGE-SECRET-KEY-1G0Q5K9TV4REQ3ZSQRMTMG8NSWQGYT0T7TZ33RAZEE0GZYVZN0APSU24RK7"
 	// mockHybridIdentity is a mock post-quantum age identity using a hybrid ML-KEM-768 KEM.
@@ -60,6 +65,27 @@ em9PWmRMMTY4aytYTnVZN04yeER5Z2E3TWxWT3JTZWR2ekUKp/HZLy4MzQqoszGk
 +P0hSPPNhOhvFwv4AqCw1+A+WyeHGQPq
 -----END AGE ENCRYPTED FILE-----`
 )
+
+func captureAgeLogs(t *testing.T) *test.Hook {
+	t.Helper()
+
+	originalHooks := log.Hooks
+	originalLevel := log.GetLevel()
+	originalOutput := log.Out
+
+	log.Hooks = make(logrus.LevelHooks)
+	hook := test.NewLocal(log)
+	log.SetLevel(logrus.InfoLevel)
+	log.SetOutput(io.Discard)
+
+	t.Cleanup(func() {
+		log.Hooks = originalHooks
+		log.SetLevel(originalLevel)
+		log.SetOutput(originalOutput)
+	})
+
+	return hook
+}
 
 func TestMasterKeysFromRecipients(t *testing.T) {
 	const otherRecipient = "age1tmaae3ld5vpevmsh5yacsauzx8jetg300mpvc4ugp5zr5l6ssq9sla97ep"
@@ -179,12 +205,44 @@ func TestMasterKey_Encrypt(t *testing.T) {
 		assert.NotEmpty(t, key.EncryptedKey)
 	})
 
+	t.Run("logs recipient on success", func(t *testing.T) {
+		key := &MasterKey{
+			Recipient: mockRecipient,
+		}
+		hook := captureAgeLogs(t)
+
+		assert.NoError(t, key.Encrypt([]byte(mockEncryptedKeyPlain)))
+		assert.NotEmpty(t, key.EncryptedKey)
+
+		entries := hook.AllEntries()
+		if assert.Len(t, entries, 1) {
+			assert.Equal(t, "Encryption succeeded", entries[0].Message)
+			assert.Equal(t, mockRecipient, entries[0].Data["recipient"])
+		}
+	})
+
 	t.Run("recipient ssh", func(t *testing.T) {
 		key := &MasterKey{
 			Recipient: mockSshRecipient,
 		}
 		assert.NoError(t, key.Encrypt([]byte(mockEncryptedKeyPlain)))
 		assert.NotEmpty(t, key.EncryptedKey)
+	})
+
+	t.Run("logs ssh recipient on success", func(t *testing.T) {
+		key := &MasterKey{
+			Recipient: mockSshRecipient,
+		}
+		hook := captureAgeLogs(t)
+
+		assert.NoError(t, key.Encrypt([]byte(mockEncryptedKeyPlain)))
+		assert.NotEmpty(t, key.EncryptedKey)
+
+		entries := hook.AllEntries()
+		if assert.Len(t, entries, 1) {
+			assert.Equal(t, "Encryption succeeded", entries[0].Message)
+			assert.Equal(t, mockSshRecipient, entries[0].Data["recipient"])
+		}
 	})
 
 	t.Run("parsed recipient", func(t *testing.T) {
@@ -211,6 +269,24 @@ func TestMasterKey_Encrypt(t *testing.T) {
 		assert.Error(t, err)
 		assert.ErrorContains(t, err, "failed to parse input, unknown recipient type:")
 		assert.Empty(t, key.EncryptedKey)
+	})
+
+	t.Run("logs recipient on invalid recipient failure", func(t *testing.T) {
+		key := &MasterKey{
+			Recipient: "invalid",
+		}
+		hook := captureAgeLogs(t)
+
+		err := key.Encrypt([]byte(mockEncryptedKeyPlain))
+		assert.Error(t, err)
+		assert.ErrorContains(t, err, "failed to parse input, unknown recipient type:")
+		assert.Empty(t, key.EncryptedKey)
+
+		entries := hook.AllEntries()
+		if assert.Len(t, entries, 1) {
+			assert.Equal(t, "Encryption failed", entries[0].Message)
+			assert.Equal(t, "invalid", entries[0].Data["recipient"])
+		}
 	})
 
 	t.Run("parsed recipient and invalid recipient", func(t *testing.T) {
@@ -252,6 +328,81 @@ func TestMasterKey_Decrypt(t *testing.T) {
 		got, err := key.Decrypt()
 		assert.NoError(t, err)
 		assert.EqualValues(t, mockEncryptedKeyPlain, got)
+	})
+
+	t.Run("logs recipient on success", func(t *testing.T) {
+		key := &MasterKey{EncryptedKey: mockEncryptedKey, Recipient: mockRecipient}
+		var ids ParsedIdentities
+		assert.NoError(t, ids.Import(mockIdentity))
+		ids.ApplyToMasterKey(key)
+		hook := captureAgeLogs(t)
+
+		got, err := key.Decrypt()
+		assert.NoError(t, err)
+		assert.EqualValues(t, mockEncryptedKeyPlain, got)
+
+		entries := hook.AllEntries()
+		if assert.Len(t, entries, 1) {
+			assert.Equal(t, "Decryption succeeded", entries[0].Message)
+			assert.Equal(t, mockRecipient, entries[0].Data["recipient"])
+		}
+	})
+
+	t.Run("logs ssh recipient on success", func(t *testing.T) {
+		identity, err := parseSSHIdentityFromPrivateKeyCmdOutput([]byte(mockSshIdentity))
+		assert.NoError(t, err)
+		key := &MasterKey{
+			EncryptedKey:     mockEncryptedSshKey,
+			Recipient:        mockSshRecipient,
+			parsedIdentities: ParsedIdentities{identity},
+		}
+		hook := captureAgeLogs(t)
+
+		got, err := key.Decrypt()
+		assert.NoError(t, err)
+		assert.EqualValues(t, mockEncryptedKeyPlain, got)
+
+		entries := hook.AllEntries()
+		if assert.Len(t, entries, 1) {
+			assert.Equal(t, "Decryption succeeded", entries[0].Message)
+			assert.Equal(t, mockSshRecipient, entries[0].Data["recipient"])
+		}
+	})
+
+	t.Run("logs recipient on failure", func(t *testing.T) {
+		key := &MasterKey{EncryptedKey: "invalid", Recipient: mockRecipient}
+		var ids ParsedIdentities
+		assert.NoError(t, ids.Import(mockIdentity))
+		ids.ApplyToMasterKey(key)
+		hook := captureAgeLogs(t)
+
+		got, err := key.Decrypt()
+		assert.Error(t, err)
+		assert.ErrorContains(t, err, "failed to create reader for decrypting sops data key with age")
+		assert.Nil(t, got)
+
+		entries := hook.AllEntries()
+		if assert.Len(t, entries, 1) {
+			assert.Equal(t, "Decryption failed", entries[0].Message)
+			assert.Equal(t, mockRecipient, entries[0].Data["recipient"])
+		}
+	})
+
+	t.Run("logs recipient on identity load failure", func(t *testing.T) {
+		overwriteUserConfigDir(t, t.TempDir())
+		key := &MasterKey{EncryptedKey: mockEncryptedKey, Recipient: mockRecipient}
+		hook := captureAgeLogs(t)
+
+		got, err := key.Decrypt()
+		assert.Error(t, err)
+		assert.ErrorContains(t, err, "failed to load age identities")
+		assert.Nil(t, got)
+
+		entries := hook.AllEntries()
+		if assert.Len(t, entries, 1) {
+			assert.Equal(t, "Decryption failed", entries[0].Message)
+			assert.Equal(t, mockRecipient, entries[0].Data["recipient"])
+		}
 	})
 
 	t.Run("loaded identities", func(t *testing.T) {
@@ -593,37 +744,59 @@ func TestMasterKey_loadIdentities(t *testing.T) {
 	})
 }
 
-func TestGetOutputFromCmd(t *testing.T) {
-	t.Run("backslashes in double quotes", func(t *testing.T) {
-		out, err := getOutputFromCmd(`printf %s "C:\Users\sops\keys.txt"`, nil)
+func TestMasterKeyFromRecipient_TaggedRecipient(t *testing.T) {
+	t.Run("encrypts without an age-plugin-tag binary", func(t *testing.T) {
+		// Empty PATH: a regression to the plugin path would try to exec
+		// age-plugin-tag here and fail.
+		t.Setenv("PATH", t.TempDir())
+
+		key, err := MasterKeyFromRecipient(mockTagRecipient)
 		assert.NoError(t, err)
-		assert.Equal(t, `C:\Users\sops\keys.txt`, string(out))
+
+		assert.NoError(t, key.Encrypt([]byte("data")))
+		assert.NotEmpty(t, key.EncryptedKey)
 	})
 
-	t.Run("env vars", func(t *testing.T) {
-		out, err := getOutputFromCmd(`sh -c 'printf %s "$FOO"'`, []string{"FOO=bar baz"})
-		assert.NoError(t, err)
-		assert.Equal(t, "bar baz", string(out))
+	t.Run("routes malformed age1tag to the tag parser, not the plugin", func(t *testing.T) {
+		_, err := MasterKeyFromRecipient("age1tag1qqqq")
+		assert.ErrorContains(t, err, "tagged")
 	})
 
-	t.Run("unterminated quote", func(t *testing.T) {
-		out, err := getOutputFromCmd(`printf %s 'foo`, nil)
-		assert.ErrorContains(t, err, "failed to parse command")
-		assert.Nil(t, out)
+	t.Run("routes malformed age1tagpq to the tag parser, not the plugin", func(t *testing.T) {
+		_, err := MasterKeyFromRecipient("age1tagpq1qqqq")
+		assert.ErrorContains(t, err, "tagged")
 	})
+}
 
-	for _, cmdString := range []string{"", "   "} {
-		t.Run(fmt.Sprintf("empty %q", cmdString), func(t *testing.T) {
-			out, err := getOutputFromCmd(cmdString, nil)
-			assert.ErrorContains(t, err, "command is empty")
-			assert.Nil(t, out)
+func clearAgeIdentityEnv(t *testing.T) {
+	t.Helper()
+
+	for _, name := range []string{
+		SopsAgeKeyEnv,
+		SopsAgeKeyFileEnv,
+		SopsAgeKeyCmdEnv,
+		SopsAgeSshPrivateKeyCmdEnv,
+		SopsAgeSshPrivateKeyFileEnv,
+	} {
+		name := name
+		value, ok := os.LookupEnv(name)
+		assert.NoError(t, os.Unsetenv(name))
+		t.Cleanup(func() {
+			if ok {
+				assert.NoError(t, os.Setenv(name, value))
+			} else {
+				assert.NoError(t, os.Unsetenv(name))
+			}
 		})
 	}
 }
 
 // overwriteUserConfigDir sets the user config directory and the user home directory
-// based on the os.UserConfigDir logic.
+// based on the os.UserConfigDir logic. It also clears AGE identity environment
+// variables so tests only load identities from sources they explicitly set.
 func overwriteUserConfigDir(t *testing.T, path string) {
+	clearAgeIdentityEnv(t)
+
 	switch runtime.GOOS {
 	case "windows":
 		t.Setenv("AppData", path)
@@ -651,10 +824,12 @@ func TestUserConfigDir(t *testing.T) {
 
 func TestMasterKey_Identities_Passphrase(t *testing.T) {
 	t.Run(SopsAgeKeyEnv, func(t *testing.T) {
+		overwriteUserConfigDir(t, t.TempDir())
 		key := &MasterKey{EncryptedKey: mockEncryptedKey}
 		t.Setenv(SopsAgeKeyEnv, mockEncryptedIdentity)
-		//blocks calling gpg-agent
+		// blocks calling gpg-agent so tests use testOnlyAgePassword
 		os.Unsetenv("XDG_RUNTIME_DIR")
+		t.Setenv("GPG_AGENT_INFO", "")
 		testOnlyAgePassword = mockIdentityPassphrase
 		got, err := key.Decrypt()
 		testOnlyAgePassword = ""
@@ -673,8 +848,9 @@ func TestMasterKey_Identities_Passphrase(t *testing.T) {
 
 		key := &MasterKey{EncryptedKey: mockEncryptedKey}
 		t.Setenv(SopsAgeKeyFileEnv, keyPath)
-		//blocks calling gpg-agent
+		// blocks calling gpg-agent so tests use testOnlyAgePassword
 		os.Unsetenv("XDG_RUNTIME_DIR")
+		t.Setenv("GPG_AGENT_INFO", "")
 		testOnlyAgePassword = mockIdentityPassphrase
 
 		got, err := key.Decrypt()
@@ -685,10 +861,12 @@ func TestMasterKey_Identities_Passphrase(t *testing.T) {
 	})
 
 	t.Run("invalid encrypted key", func(t *testing.T) {
+		overwriteUserConfigDir(t, t.TempDir())
 		key := &MasterKey{EncryptedKey: "invalid"}
 		t.Setenv(SopsAgeKeyEnv, mockEncryptedIdentity)
-		//blocks calling gpg-agent
+		// blocks calling gpg-agent so tests use testOnlyAgePassword
 		os.Unsetenv("XDG_RUNTIME_DIR")
+		t.Setenv("GPG_AGENT_INFO", "")
 		testOnlyAgePassword = mockIdentityPassphrase
 
 		got, err := key.Decrypt()
