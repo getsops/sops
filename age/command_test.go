@@ -58,3 +58,31 @@ func TestGetOutputFromCmd(t *testing.T) {
 		})
 	}
 }
+
+func TestGetOutputFromCmd_Parsing(t *testing.T) {
+	t.Run("backslashes in double quotes", func(t *testing.T) {
+		out, err := getOutputFromCmd(`printf %s "C:\Users\sops\keys.txt"`, nil)
+		assert.NoError(t, err)
+		assert.Equal(t, `C:\Users\sops\keys.txt`, string(out))
+	})
+
+	t.Run("env vars", func(t *testing.T) {
+		out, err := getOutputFromCmd(`sh -c 'printf %s "$FOO"'`, []string{"FOO=bar baz"})
+		assert.NoError(t, err)
+		assert.Equal(t, "bar baz", string(out))
+	})
+
+	t.Run("unterminated quote", func(t *testing.T) {
+		out, err := getOutputFromCmd(`printf %s 'foo`, nil)
+		assert.ErrorContains(t, err, "failed to parse command")
+		assert.Nil(t, out)
+	})
+
+	for _, cmdString := range []string{"", "   "} {
+		t.Run(fmt.Sprintf("empty %q", cmdString), func(t *testing.T) {
+			out, err := getOutputFromCmd(cmdString, nil)
+			assert.ErrorContains(t, err, "command is empty")
+			assert.Nil(t, out)
+		})
+	}
+}
