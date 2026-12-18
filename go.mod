@@ -2,6 +2,8 @@ module github.com/getsops/sops/v3
 
 go 1.26.0
 
+toolchain go1.27.3
+
 require (
 	cloud.google.com/go/kms v1.37.0
 	cloud.google.com/go/storage v1.71.1
