@@ -48,6 +48,31 @@ func TestSplit(t *testing.T) {
 	}
 }
 
+func TestSplitCombine_everyAuthorizedSubset(t *testing.T) {
+	secret := []byte("test")
+
+	for parts := 2; parts <= 6; parts++ {
+		for threshold := 2; threshold <= parts; threshold++ {
+			out, err := Split(secret, parts, threshold)
+			if err != nil {
+				t.Fatalf("Split(%d, %d): %v", parts, threshold, err)
+			}
+
+			for size := threshold; size <= parts; size++ {
+				for _, subset := range subsets(out, size) {
+					recomb, err := Combine(subset)
+					if err != nil {
+						t.Fatalf("Combine(%d of %d, threshold %d): %v", size, parts, threshold, err)
+					}
+					if !bytes.Equal(recomb, secret) {
+						t.Fatalf("Combine(%d of %d, threshold %d): got %v, want %v", size, parts, threshold, recomb, secret)
+					}
+				}
+			}
+		}
+	}
+}
+
 func TestCombine_invalid(t *testing.T) {
 	// Not enough parts
 	if _, err := Combine(nil); err == nil {
@@ -211,4 +236,20 @@ func TestInterpolate_Rand(t *testing.T) {
 			t.Fatalf("Bad: %v %d", out, i)
 		}
 	}
+}
+
+// subsets returns every subset of parts with exactly size elements.
+func subsets(parts [][]byte, size int) [][][]byte {
+	if size == 0 {
+		return [][][]byte{{}}
+	}
+	if len(parts) < size {
+		return nil
+	}
+
+	var out [][][]byte
+	for _, rest := range subsets(parts[1:], size-1) {
+		out = append(out, append([][]byte{parts[0]}, rest...))
+	}
+	return append(out, subsets(parts[1:], size)...)
 }
