@@ -1563,6 +1563,129 @@ echo -E "${bar}"
     }
 
     #[test]
+    fn exec_env_dash_argv() {
+        let file_path = prepare_temp_file(
+            "test_exec_env_dash.yaml",
+            r#"foo: bar
+"#
+            .as_bytes(),
+        );
+        assert!(
+            Command::new(SOPS_BINARY_PATH)
+                .arg("encrypt")
+                .arg("-i")
+                .arg(file_path.clone())
+                .output()
+                .expect("Error running sops")
+                .status
+                .success(),
+            "sops didn't exit successfully"
+        );
+        let output = Command::new(SOPS_BINARY_PATH)
+            .arg("exec-env")
+            .arg(file_path.clone())
+            .arg("--")
+            .arg("/bin/bash")
+            .arg("-c")
+            .arg(r#"echo -E "${foo}""#)
+            .output()
+            .expect("Error running sops");
+        println!(
+            "stdout: {}, stderr: {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(output.status.success(), "sops didn't exit successfully");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "bar\n",
+            "the '--' separator should execute the command with the decrypted values in its environment"
+        );
+    }
+
+    #[test]
+    fn exec_env_dash_exit_code() {
+        let file_path = prepare_temp_file(
+            "test_exec_env_dash_exit_code.yaml",
+            r#"foo: bar
+"#
+            .as_bytes(),
+        );
+        assert!(
+            Command::new(SOPS_BINARY_PATH)
+                .arg("encrypt")
+                .arg("-i")
+                .arg(file_path.clone())
+                .output()
+                .expect("Error running sops")
+                .status
+                .success(),
+            "sops didn't exit successfully"
+        );
+        let output = Command::new(SOPS_BINARY_PATH)
+            .arg("exec-env")
+            .arg(file_path.clone())
+            .arg("--")
+            .arg("/bin/bash")
+            .arg("-c")
+            .arg("exit 42")
+            .output()
+            .expect("Error running sops");
+        assert_eq!(
+            output.status.code(),
+            Some(42),
+            "sops should exit with the command's exit code"
+        );
+    }
+
+    #[test]
+    fn exec_env_subshell() {
+        let file_path = prepare_temp_file(
+            "test_exec_env_subshell.yaml",
+            r#"foo: bar
+"#
+            .as_bytes(),
+        );
+        assert!(
+            Command::new(SOPS_BINARY_PATH)
+                .arg("encrypt")
+                .arg("-i")
+                .arg(file_path.clone())
+                .output()
+                .expect("Error running sops")
+                .status
+                .success(),
+            "sops didn't exit successfully"
+        );
+        for dash in [false, true] {
+            let mut command = Command::new(SOPS_BINARY_PATH);
+            command
+                .arg("exec-env")
+                .arg(file_path.clone())
+                .env("SHELL", "/bin/bash");
+            if dash {
+                command.arg("--");
+            }
+            let output = command.output().expect("Error running sops");
+            println!(
+                "stdout: {}, stderr: {}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert!(
+                output.status.success(),
+                "sops didn't exit successfully (dash separator: {})",
+                dash
+            );
+            assert!(
+                String::from_utf8_lossy(&output.stderr).contains("Starting subshell"),
+                "expected a subshell to be started (dash separator: {})",
+                dash
+            );
+        }
+    }
+
+    #[test]
     fn exec_file() {
         let file_path = prepare_temp_file(
             "test_exec_file.yaml",
@@ -1648,6 +1771,54 @@ bar: |-
         assert!(
             String::from_utf8_lossy(&output.stdout).ends_with("foobar\n"),
             "filename did not end with 'foobar'"
+        );
+    }
+
+    #[test]
+    fn exec_file_dash_argv() {
+        let file_path = prepare_temp_file(
+            "test_exec_file_dash.yaml",
+            r#"foo: bar
+bar: |-
+  baz
+  bam
+"#
+            .as_bytes(),
+        );
+        assert!(
+            Command::new(SOPS_BINARY_PATH)
+                .arg("-e")
+                .arg("-i")
+                .arg(file_path.clone())
+                .output()
+                .expect("Error running sops")
+                .status
+                .success(),
+            "sops didn't exit successfully"
+        );
+        let output = Command::new(SOPS_BINARY_PATH)
+            .arg("exec-file")
+            .arg("--output-type")
+            .arg("json")
+            .arg(file_path.clone())
+            .arg("--")
+            .arg("cat")
+            .arg("{}")
+            .output()
+            .expect("Error running sops");
+        println!(
+            "stdout: {}, stderr: {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(output.status.success(), "sops didn't exit successfully");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            r#"{
+	"foo": "bar",
+	"bar": "baz\nbam"
+}
+"#
         );
     }
 

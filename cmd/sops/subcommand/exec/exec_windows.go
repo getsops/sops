@@ -10,8 +10,17 @@ func ExecSyscall(command string, env []string) error {
 	return nil
 }
 
+func ExecSyscallArgv(argv []string, env []string) error {
+	log.Fatal("same-process not available on windows")
+	return nil
+}
+
 func BuildCommand(command string) *exec.Cmd {
 	return exec.Command("cmd.exe", "/C", command)
+}
+
+func BuildCommandArgv(argv []string) *exec.Cmd {
+	return exec.Command(argv[0], argv[1:]...)
 }
 
 func WritePipe(pipe string, contents []byte) {

@@ -4,6 +4,7 @@
 package exec
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"os/user"
@@ -16,8 +17,24 @@ func ExecSyscall(command string, env []string) error {
 	return syscall.Exec("/bin/sh", []string{"/bin/sh", "-c", command}, env)
 }
 
+// ExecSyscallArgv replaces the current process with the given command and
+// its arguments, executed directly, without a shell.
+func ExecSyscallArgv(argv []string, env []string) error {
+	argv0, err := exec.LookPath(argv[0])
+	if err != nil {
+		return fmt.Errorf("Couldn't find the executable '%s': %w", argv[0], err)
+	}
+	return syscall.Exec(argv0, argv, env)
+}
+
 func BuildCommand(command string) *exec.Cmd {
 	return exec.Command("/bin/sh", "-c", command)
+}
+
+// BuildCommandArgv builds a command that executes the given command and
+// its arguments directly, without a shell.
+func BuildCommandArgv(argv []string) *exec.Cmd {
+	return exec.Command(argv[0], argv[1:]...)
 }
 
 func WritePipe(pipe string, contents []byte) {
