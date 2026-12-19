@@ -3,6 +3,7 @@ package shamir
 import (
 	"bytes"
 	"crypto/rand"
+	"errors"
 	"testing"
 )
 
@@ -46,6 +47,14 @@ func TestSplit(t *testing.T) {
 		if len(share) != len(secret)+1 {
 			t.Fatalf("bad: %v", out)
 		}
+	}
+}
+
+func TestSplit_randomError(t *testing.T) {
+	random := failingReader{err: errors.New("no entropy")}
+
+	if _, err := split(random, []byte("test"), 3, 2); !errors.Is(err, random.err) {
+		t.Fatalf("expect error wrapping %v, got %v", random.err, err)
 	}
 }
 
@@ -216,6 +225,14 @@ func TestPolynomial_Random(t *testing.T) {
 	}
 }
 
+func TestPolynomial_RandomError(t *testing.T) {
+	random := failingReader{err: errors.New("no entropy")}
+
+	if _, err := makePolynomial(random, 42, 2); !errors.Is(err, random.err) {
+		t.Fatalf("expect error %v, got %v", random.err, err)
+	}
+}
+
 func TestPolynomial_Eval(t *testing.T) {
 	p, err := makePolynomial(rand.Reader, 42, 1)
 	if err != nil {
@@ -247,6 +264,15 @@ func TestInterpolate_Rand(t *testing.T) {
 			t.Fatalf("Bad: %v %d", out, i)
 		}
 	}
+}
+
+// failingReader is an io.Reader that always fails with err.
+type failingReader struct {
+	err error
+}
+
+func (r failingReader) Read([]byte) (int, error) {
+	return 0, r.err
 }
 
 // subsets returns every subset of parts with exactly size elements.
