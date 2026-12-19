@@ -107,8 +107,6 @@ func (c Cipher) Decrypt(ciphertext string, key []byte, additionalData string) (p
 		plaintext, err = strconv.Atoi(decryptedValue)
 	case "float":
 		plaintext, err = strconv.ParseFloat(decryptedValue, 64)
-	case "bytes":
-		plaintext = decryptedBytes
 	case "bool":
 		plaintext, err = strconv.ParseBool(decryptedValue)
 	case "time":
