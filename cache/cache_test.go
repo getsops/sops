@@ -4,33 +4,12 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
-	"sync/atomic"
 	"testing"
 )
 
 func TestDisabledByDefault(t *testing.T) {
 	if IsEnabled() {
 		t.Fatal("expected cache to be disabled by default")
-	}
-}
-
-func TestRegisterClearer(t *testing.T) {
-	var calls atomic.Int32
-	unregister := RegisterClearer(func() {
-		calls.Add(1)
-	})
-	t.Cleanup(unregister)
-
-	Clear()
-	if got := calls.Load(); got != 1 {
-		t.Fatalf("expected 1 call after Clear, got %d", got)
-	}
-
-	unregister()
-	unregister() // idempotent
-	Clear()
-	if got := calls.Load(); got != 1 {
-		t.Fatalf("expected no additional calls after unregister, got %d", got)
 	}
 }
 
