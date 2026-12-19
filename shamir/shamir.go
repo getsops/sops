@@ -13,6 +13,7 @@ package shamir
 import (
 	"crypto/rand"
 	"fmt"
+	"io"
 )
 
 const (
@@ -28,8 +29,9 @@ type polynomial struct {
 }
 
 // makePolynomial constructs a random polynomial of the given
-// degree but with the provided intercept value.
-func makePolynomial(intercept, degree uint8) (polynomial, error) {
+// degree but with the provided intercept value. The remaining
+// coefficients are read from random.
+func makePolynomial(random io.Reader, intercept, degree uint8) (polynomial, error) {
 	// Create a wrapper
 	p := polynomial{
 		coefficients: make([]byte, degree+1),
@@ -39,7 +41,7 @@ func makePolynomial(intercept, degree uint8) (polynomial, error) {
 	p.coefficients[0] = intercept
 
 	// Assign random co-efficients to the polynomial
-	if _, err := rand.Read(p.coefficients[1:]); err != nil {
+	if _, err := io.ReadFull(random, p.coefficients[1:]); err != nil {
 		return p, err
 	}
 
@@ -192,6 +194,12 @@ func add(a, b uint8) uint8 {
 // than 256. The returned shares are each one byte longer than the secret
 // as they attach a tag used to reconstruct the secret.
 func Split(secret []byte, parts, threshold int) ([][]byte, error) {
+	return split(rand.Reader, secret, parts, threshold)
+}
+
+// split implements Split, reading the random polynomial coefficients
+// from random.
+func split(random io.Reader, secret []byte, parts, threshold int) ([][]byte, error) {
 	// Sanity check the input
 	if parts < threshold {
 		return nil, fmt.Errorf("parts cannot be less than threshold")
@@ -229,7 +237,7 @@ func Split(secret []byte, parts, threshold int) ([][]byte, error) {
 	for idx, val := range secret {
 		// Create a random polynomial for each point.
 		// This polynomial crosses the y axis at `val`.
-		p, err := makePolynomial(val, uint8(threshold-1))
+		p, err := makePolynomial(random, val, uint8(threshold-1))
 		if err != nil {
 			return nil, fmt.Errorf("failed to generate polynomial: %w", err)
 		}

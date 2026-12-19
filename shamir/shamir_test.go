@@ -2,6 +2,7 @@ package shamir
 
 import (
 	"bytes"
+	"crypto/rand"
 	"testing"
 )
 
@@ -205,7 +206,7 @@ func TestField_DivideByZero(t *testing.T) {
 }
 
 func TestPolynomial_Random(t *testing.T) {
-	p, err := makePolynomial(42, 2)
+	p, err := makePolynomial(rand.Reader, 42, 2)
 	if err != nil {
 		t.Fatalf("err: %v", err)
 	}
@@ -216,7 +217,7 @@ func TestPolynomial_Random(t *testing.T) {
 }
 
 func TestPolynomial_Eval(t *testing.T) {
-	p, err := makePolynomial(42, 1)
+	p, err := makePolynomial(rand.Reader, 42, 1)
 	if err != nil {
 		t.Fatalf("err: %v", err)
 	}
@@ -234,7 +235,7 @@ func TestPolynomial_Eval(t *testing.T) {
 
 func TestInterpolate_Rand(t *testing.T) {
 	for i := 0; i < 256; i++ {
-		p, err := makePolynomial(uint8(i), 2)
+		p, err := makePolynomial(rand.Reader, uint8(i), 2)
 		if err != nil {
 			t.Fatalf("err: %v", err)
 		}
