@@ -16,15 +16,33 @@ import (
 	"github.com/getsops/sops/v3/keys"
 	"github.com/getsops/sops/v3/keyservice"
 	"github.com/getsops/sops/v3/kms"
+	"github.com/getsops/sops/v3/logging"
 	"github.com/getsops/sops/v3/stores/dotenv"
 	"github.com/getsops/sops/v3/stores/ini"
 	"github.com/getsops/sops/v3/stores/json"
 	"github.com/getsops/sops/v3/stores/yaml"
 	"github.com/getsops/sops/v3/version"
 	"github.com/mitchellh/go-wordwrap"
+	"github.com/sirupsen/logrus"
 	"github.com/urfave/cli"
 	"golang.org/x/term"
 )
+
+const (
+	// Allowed values for the CLI --output-mode option.
+	OutputModeDefault     = "default"
+	OutputModeOwnerCreate = "owner-create"
+	OutputModeOwnerAlways = "owner-always"
+
+	// The default value for hte CLI --output-mode option. Must be one of the above options.
+	DefaultOutputMode = OutputModeDefault
+)
+
+var log *logrus.Logger
+
+func init() {
+	log = logging.NewLogger("CMD")
+}
 
 // ExampleFileEmitter emits example files. This is used by the `sops` binary
 // whenever a new file is created, in order to present the user with a non-empty file
@@ -526,4 +544,79 @@ func PrettyPrintShamirDiff(oldValue, newValue int) {
 			color.New(color.FgRed).Printf("--- shamir_threshold: %d\n", oldValue)
 		}
 	}
+}
+
+// Open/create a file with noClober and outputMode settings.
+func create(path string, noClobber bool, outputMode string) (*os.File, error) {
+	if outputMode == "" {
+		outputMode = DefaultOutputMode
+	}
+
+	// These are the default values os.Create() passes to os.OpenFile()
+	flags := os.O_RDWR | os.O_CREATE | os.O_TRUNC
+	mode := os.FileMode(0666)
+
+	// Consider noClobber and outputMode
+	if noClobber {
+		flags = os.O_RDWR | os.O_CREATE | os.O_EXCL
+	}
+	if !noClobber && outputMode == OutputModeOwnerAlways {
+		flags = os.O_RDWR | os.O_CREATE
+	}
+	if outputMode == OutputModeOwnerCreate || outputMode == OutputModeOwnerAlways {
+		mode = 0600
+	}
+
+	file, err := os.OpenFile(path, flags, mode)
+	if err != nil {
+		return nil, err
+	}
+
+	if !noClobber && outputMode == OutputModeOwnerAlways {
+		err = file.Chmod(0600)
+		if err != nil {
+			file.Close()
+			return nil, fmt.Errorf("Cannot change permissions of file %s to user-only: %w", path, err)
+		}
+		err = file.Truncate(0)
+		if err != nil {
+			file.Close()
+			return nil, fmt.Errorf("Cannot truncate file %s: %w", path, err)
+		}
+	}
+
+	return file, nil
+}
+
+// Write to an existing file in-place considering outputMode.
+func WriteFileInplace(path string, content []byte, outputMode string) error {
+	file, err := create(path, false, outputMode)
+	if err != nil {
+		return NewExitError(fmt.Sprintf("Could not open in-place file for writing: %s", err), codes.CouldNotWriteOutputFile)
+	}
+	defer file.Close()
+	_, err = file.Write(content)
+	if err != nil {
+		return fmt.Errorf("error writing to file: %s", err)
+	}
+	return nil
+}
+
+// Write to a file, if path is not empty, or to stdout. When writing to a file,
+// consider noClobber and outputMode.
+func WriteFileOrStdout(path string, content []byte, noClobber bool, outputMode string) error {
+	outputFile := os.Stdout
+	if path != "" {
+		file, err := create(path, noClobber, outputMode)
+		if err != nil {
+			return NewExitError(fmt.Sprintf("Could not open output file for writing: %s", err), codes.CouldNotWriteOutputFile)
+		}
+		defer file.Close()
+		outputFile = file
+	}
+	_, err := outputFile.Write(content)
+	if err != nil {
+		return fmt.Errorf("error writing to file: %s", err)
+	}
+	return nil
 }
