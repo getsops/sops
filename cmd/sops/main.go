@@ -93,13 +93,19 @@ func main() {
 	keyserviceFlags := []cli.Flag{
 		cli.BoolTFlag{
 			Name:   "enable-local-keyservice",
-			Usage:  "use local key service",
+			Usage:  "use local key service (option defaults to true, need to explicitly set to false to disable)",
 			EnvVar: "SOPS_ENABLE_LOCAL_KEYSERVICE",
 		},
 		cli.StringSliceFlag{
 			Name:   "keyservice",
 			Usage:  "Specify the key services to use in addition to the local one. Can be specified more than once. Syntax: protocol://address. Example: unix:///home/myuser/sops.sock",
 			EnvVar: "SOPS_KEYSERVICE",
+		},
+	}
+	acceptUnencryptedCommentsFlags := []cli.Flag{
+		cli.BoolTFlag{
+			Name:  "accept-unencrypted-comments",
+			Usage: "Whether to accept unencrypted comments in SOPS encrypted files. Unencrypted comments should only be present if the file was edited after encryption, or when encrypted was performed by a legacy SOPS (2.x or 1.x) version. (defeault: true. set to false to disable)",
 		},
 	}
 	app.Name = "sops"
@@ -222,7 +228,7 @@ func main() {
 					Usage:  "comma separated list of decryption key types",
 					EnvVar: "SOPS_DECRYPTION_ORDER",
 				},
-			}, keyserviceFlags...),
+			}, append(keyserviceFlags, acceptUnencryptedCommentsFlags...)...),
 			Action: func(c *cli.Context) error {
 				warnGlobalFlagsShadowedBySubcommand(c)
 				if c.NArg() != 2 {
@@ -244,13 +250,14 @@ func main() {
 					return toExitError(err)
 				}
 				opts := decryptOpts{
-					OutputStore:     &dotenv.Store{},
-					InputStore:      inputStore,
-					InputPath:       fileName,
-					Cipher:          aes.NewCipher(),
-					KeyServices:     svcs,
-					DecryptionOrder: order,
-					IgnoreMAC:       c.Bool("ignore-mac"),
+					OutputStore:               &dotenv.Store{},
+					InputStore:                inputStore,
+					InputPath:                 fileName,
+					Cipher:                    aes.NewCipher(),
+					KeyServices:               svcs,
+					DecryptionOrder:           order,
+					IgnoreMAC:                 c.Bool("ignore-mac"),
+					AcceptUnencryptedComments: c.Bool("accept-unencrypted-comments"),
 				}
 
 				if c.Bool("background") {
@@ -337,7 +344,7 @@ func main() {
 					Usage:  "comma separated list of decryption key types",
 					EnvVar: "SOPS_DECRYPTION_ORDER",
 				},
-			}, keyserviceFlags...),
+			}, append(keyserviceFlags, acceptUnencryptedCommentsFlags...)...),
 			Action: func(c *cli.Context) error {
 				warnGlobalFlagsShadowedBySubcommand(c)
 				if c.NArg() != 2 {
@@ -363,13 +370,14 @@ func main() {
 					return toExitError(err)
 				}
 				opts := decryptOpts{
-					OutputStore:     outputStore,
-					InputStore:      inputStore,
-					InputPath:       fileName,
-					Cipher:          aes.NewCipher(),
-					KeyServices:     svcs,
-					DecryptionOrder: order,
-					IgnoreMAC:       c.Bool("ignore-mac"),
+					OutputStore:               outputStore,
+					InputStore:                inputStore,
+					InputPath:                 fileName,
+					Cipher:                    aes.NewCipher(),
+					KeyServices:               svcs,
+					DecryptionOrder:           order,
+					IgnoreMAC:                 c.Bool("ignore-mac"),
+					AcceptUnencryptedComments: c.Bool("accept-unencrypted-comments"),
 				}
 
 				output, err := decrypt(opts)
@@ -421,7 +429,7 @@ func main() {
 					Usage:  "comma separated list of decryption key types",
 					EnvVar: "SOPS_DECRYPTION_ORDER",
 				},
-			}, keyserviceFlags...),
+			}, append(keyserviceFlags, acceptUnencryptedCommentsFlags...)...),
 			Action: func(c *cli.Context) error {
 				warnGlobalFlagsShadowedBySubcommand(c)
 				if c.Bool("verbose") || c.GlobalBool("verbose") {
@@ -463,16 +471,17 @@ func main() {
 							return toExitError(err)
 						}
 						err = publishcmd.Run(publishcmd.Opts{
-							ConfigPath:      configPath,
-							InputPath:       subPath,
-							RootPath:        path,
-							Cipher:          aes.NewCipher(),
-							KeyServices:     keyservices(c),
-							DecryptionOrder: order,
-							InputStore:      inputStore,
-							Interactive:     !c.Bool("yes"),
-							OmitExtensions:  c.Bool("omit-extensions"),
-							Recursive:       c.Bool("recursive"),
+							ConfigPath:                configPath,
+							InputPath:                 subPath,
+							RootPath:                  path,
+							Cipher:                    aes.NewCipher(),
+							KeyServices:               keyservices(c),
+							DecryptionOrder:           order,
+							InputStore:                inputStore,
+							Interactive:               !c.Bool("yes"),
+							OmitExtensions:            c.Bool("omit-extensions"),
+							Recursive:                 c.Bool("recursive"),
+							AcceptUnencryptedComments: c.Bool("accept-unencrypted-comments"),
 						})
 						if cliErr, ok := err.(*cli.ExitError); ok && cliErr != nil {
 							return cliErr
@@ -842,7 +851,7 @@ func main() {
 					Usage:  "comma separated list of decryption key types",
 					EnvVar: "SOPS_DECRYPTION_ORDER",
 				},
-			}, keyserviceFlags...),
+			}, append(keyserviceFlags, acceptUnencryptedCommentsFlags...)...),
 			Action: func(c *cli.Context) error {
 				warnGlobalFlagsShadowedBySubcommand(c)
 				if c.Bool("verbose") {
@@ -898,15 +907,16 @@ func main() {
 					return common.NewExitError(fmt.Errorf("error parsing --extract path: %s", err), codes.InvalidTreePathFormat)
 				}
 				output, err := decrypt(decryptOpts{
-					OutputStore:     outputStore,
-					InputStore:      inputStore,
-					InputPath:       fileName,
-					ReadFromStdin:   readFromStdin,
-					Cipher:          aes.NewCipher(),
-					Extract:         extract,
-					KeyServices:     svcs,
-					DecryptionOrder: order,
-					IgnoreMAC:       c.Bool("ignore-mac"),
+					OutputStore:               outputStore,
+					InputStore:                inputStore,
+					InputPath:                 fileName,
+					ReadFromStdin:             readFromStdin,
+					Cipher:                    aes.NewCipher(),
+					Extract:                   extract,
+					KeyServices:               svcs,
+					DecryptionOrder:           order,
+					IgnoreMAC:                 c.Bool("ignore-mac"),
+					AcceptUnencryptedComments: c.Bool("accept-unencrypted-comments"),
 				})
 				if err != nil {
 					return toExitError(err)
@@ -1224,7 +1234,7 @@ func main() {
 					Usage:  "comma separated list of decryption key types",
 					EnvVar: "SOPS_DECRYPTION_ORDER",
 				},
-			}, keyserviceFlags...),
+			}, append(keyserviceFlags, acceptUnencryptedCommentsFlags...)...),
 			Action: func(c *cli.Context) error {
 				warnGlobalFlagsShadowedBySubcommand(c)
 				if c.Bool("verbose") {
@@ -1399,7 +1409,7 @@ func main() {
 					Usage:  "comma separated list of decryption key types",
 					EnvVar: "SOPS_DECRYPTION_ORDER",
 				},
-			}, keyserviceFlags...),
+			}, append(keyserviceFlags, acceptUnencryptedCommentsFlags...)...),
 			Action: func(c *cli.Context) error {
 				warnGlobalFlagsShadowedBySubcommand(c)
 				if c.Bool("verbose") {
@@ -1432,14 +1442,15 @@ func main() {
 				_, statErr := os.Stat(fileName)
 				fileExists := statErr == nil
 				opts := editOpts{
-					OutputStore:     outputStore,
-					InputStore:      inputStore,
-					InputPath:       fileName,
-					Cipher:          aes.NewCipher(),
-					KeyServices:     svcs,
-					DecryptionOrder: order,
-					IgnoreMAC:       c.Bool("ignore-mac"),
-					ShowMasterKeys:  c.Bool("show-master-keys"),
+					OutputStore:               outputStore,
+					InputStore:                inputStore,
+					InputPath:                 fileName,
+					Cipher:                    aes.NewCipher(),
+					KeyServices:               svcs,
+					DecryptionOrder:           order,
+					IgnoreMAC:                 c.Bool("ignore-mac"),
+					ShowMasterKeys:            c.Bool("show-master-keys"),
+					AcceptUnencryptedComments: c.Bool("accept-unencrypted-comments"),
 				}
 				if fileExists {
 					output, err = edit(opts)
@@ -1514,7 +1525,7 @@ func main() {
 					Name:  "idempotent",
 					Usage: "do nothing if the given index already has the given value",
 				},
-			}, keyserviceFlags...),
+			}, append(keyserviceFlags, acceptUnencryptedCommentsFlags...)...),
 			Action: func(c *cli.Context) error {
 				warnGlobalFlagsShadowedBySubcommand(c)
 				if c.Bool("verbose") {
@@ -1579,15 +1590,16 @@ func main() {
 					return toExitError(err)
 				}
 				output, changed, err := set(setOpts{
-					OutputStore:     outputStore,
-					InputStore:      inputStore,
-					InputPath:       fileName,
-					Cipher:          aes.NewCipher(),
-					KeyServices:     svcs,
-					DecryptionOrder: order,
-					IgnoreMAC:       c.Bool("ignore-mac"),
-					Value:           value,
-					TreePath:        path,
+					OutputStore:               outputStore,
+					InputStore:                inputStore,
+					InputPath:                 fileName,
+					Cipher:                    aes.NewCipher(),
+					KeyServices:               svcs,
+					DecryptionOrder:           order,
+					IgnoreMAC:                 c.Bool("ignore-mac"),
+					Value:                     value,
+					TreePath:                  path,
+					AcceptUnencryptedComments: c.Bool("accept-unencrypted-comments"),
 				})
 				if err != nil {
 					return toExitError(err)
@@ -1643,7 +1655,7 @@ func main() {
 					Name:  "idempotent",
 					Usage: "do nothing if the given index does not exist",
 				},
-			}, keyserviceFlags...),
+			}, append(keyserviceFlags, acceptUnencryptedCommentsFlags...)...),
 			Action: func(c *cli.Context) error {
 				warnGlobalFlagsShadowedBySubcommand(c)
 				if c.Bool("verbose") {
@@ -1677,14 +1689,15 @@ func main() {
 					return toExitError(err)
 				}
 				output, err := unset(unsetOpts{
-					OutputStore:     outputStore,
-					InputStore:      inputStore,
-					InputPath:       fileName,
-					Cipher:          aes.NewCipher(),
-					KeyServices:     svcs,
-					DecryptionOrder: order,
-					IgnoreMAC:       c.Bool("ignore-mac"),
-					TreePath:        path,
+					OutputStore:               outputStore,
+					InputStore:                inputStore,
+					InputPath:                 fileName,
+					Cipher:                    aes.NewCipher(),
+					KeyServices:               svcs,
+					DecryptionOrder:           order,
+					IgnoreMAC:                 c.Bool("ignore-mac"),
+					TreePath:                  path,
+					AcceptUnencryptedComments: c.Bool("accept-unencrypted-comments"),
 				})
 				if err != nil {
 					if _, ok := err.(*sops.SopsKeyNotFound); ok && c.Bool("idempotent") {
@@ -1916,7 +1929,7 @@ func main() {
 			Usage:  "comma separated list of decryption key types",
 			EnvVar: "SOPS_DECRYPTION_ORDER",
 		},
-	}, keyserviceFlags...)
+	}, append(keyserviceFlags, acceptUnencryptedCommentsFlags...)...)
 
 	app.Action = func(c *cli.Context) error {
 		isDecryptMode := c.Bool("decrypt")
@@ -2030,14 +2043,15 @@ func main() {
 				return common.NewExitError(fmt.Errorf("error parsing --extract path: %s", err), codes.InvalidTreePathFormat)
 			}
 			output, err = decrypt(decryptOpts{
-				OutputStore:     outputStore,
-				InputStore:      inputStore,
-				InputPath:       fileName,
-				Cipher:          aes.NewCipher(),
-				Extract:         extract,
-				KeyServices:     svcs,
-				DecryptionOrder: order,
-				IgnoreMAC:       c.Bool("ignore-mac"),
+				OutputStore:               outputStore,
+				InputStore:                inputStore,
+				InputPath:                 fileName,
+				Cipher:                    aes.NewCipher(),
+				Extract:                   extract,
+				KeyServices:               svcs,
+				DecryptionOrder:           order,
+				IgnoreMAC:                 c.Bool("ignore-mac"),
+				AcceptUnencryptedComments: c.Bool("accept-unencrypted-comments"),
 			})
 		}
 		if isRotateMode {
@@ -2062,15 +2076,16 @@ func main() {
 				return toExitError(err)
 			}
 			output, _, err = set(setOpts{
-				OutputStore:     outputStore,
-				InputStore:      inputStore,
-				InputPath:       fileName,
-				Cipher:          aes.NewCipher(),
-				KeyServices:     svcs,
-				DecryptionOrder: order,
-				IgnoreMAC:       c.Bool("ignore-mac"),
-				Value:           value,
-				TreePath:        path,
+				OutputStore:               outputStore,
+				InputStore:                inputStore,
+				InputPath:                 fileName,
+				Cipher:                    aes.NewCipher(),
+				KeyServices:               svcs,
+				DecryptionOrder:           order,
+				IgnoreMAC:                 c.Bool("ignore-mac"),
+				Value:                     value,
+				TreePath:                  path,
+				AcceptUnencryptedComments: c.Bool("accept-unencrypted-comments"),
 			})
 		}
 
@@ -2078,14 +2093,15 @@ func main() {
 			_, statErr := os.Stat(fileName)
 			fileExists := statErr == nil
 			opts := editOpts{
-				OutputStore:     outputStore,
-				InputStore:      inputStore,
-				InputPath:       fileName,
-				Cipher:          aes.NewCipher(),
-				KeyServices:     svcs,
-				DecryptionOrder: order,
-				IgnoreMAC:       c.Bool("ignore-mac"),
-				ShowMasterKeys:  c.Bool("show-master-keys"),
+				OutputStore:               outputStore,
+				InputStore:                inputStore,
+				InputPath:                 fileName,
+				Cipher:                    aes.NewCipher(),
+				KeyServices:               svcs,
+				DecryptionOrder:           order,
+				IgnoreMAC:                 c.Bool("ignore-mac"),
+				ShowMasterKeys:            c.Bool("show-master-keys"),
+				AcceptUnencryptedComments: c.Bool("accept-unencrypted-comments"),
 			}
 			if fileExists {
 				output, err = edit(opts)
@@ -2324,15 +2340,16 @@ func getRotateOpts(c *cli.Context, fileName string, inputStore common.Store, out
 		return rotateOpts{}, err
 	}
 	return rotateOpts{
-		OutputStore:      outputStore,
-		InputStore:       inputStore,
-		InputPath:        fileName,
-		Cipher:           aes.NewCipher(),
-		KeyServices:      svcs,
-		DecryptionOrder:  decryptionOrder,
-		IgnoreMAC:        c.Bool("ignore-mac"),
-		AddMasterKeys:    addMasterKeys,
-		RemoveMasterKeys: rmMasterKeys,
+		OutputStore:               outputStore,
+		InputStore:                inputStore,
+		InputPath:                 fileName,
+		Cipher:                    aes.NewCipher(),
+		KeyServices:               svcs,
+		DecryptionOrder:           decryptionOrder,
+		IgnoreMAC:                 c.Bool("ignore-mac"),
+		AddMasterKeys:             addMasterKeys,
+		RemoveMasterKeys:          rmMasterKeys,
+		AcceptUnencryptedComments: c.Bool("accept-unencrypted-comments"),
 	}, nil
 }
 
