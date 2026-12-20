@@ -68,13 +68,13 @@ func TestUpdateKeysReordersAgeRecipients(t *testing.T) {
 	rule := fmt.Sprintf("creation_rules:\n  - age: %s,%s\n", second.Recipient(), first.Recipient())
 	require.NoError(t, os.WriteFile(configuration, []byte(rule), 0600))
 	opts := Opts{InputPath: input, ConfigPath: configuration}
-	// Without --reorder, changing only the order does not even need a key service.
+	// Without --ensure-config-order, changing only the order does not need a key service.
 	require.NoError(t, UpdateKeys(opts))
 	unchanged, err := os.ReadFile(input)
 	require.NoError(t, err)
 	require.Equal(t, before, unchanged)
 
-	opts.Reorder = true
+	opts.EnsureConfigOrder = true
 	opts.KeyServices = services
 	require.NoError(t, UpdateKeys(opts))
 	after, err := os.ReadFile(input)
@@ -95,7 +95,7 @@ func TestUpdateKeysReordersAgeRecipients(t *testing.T) {
 	require.Equal(t, after, again)
 
 	// Removing a recipient still updates the file without opting into reordering.
-	opts.Reorder = false
+	opts.EnsureConfigOrder = false
 	rule = fmt.Sprintf("creation_rules:\n  - age: %s\n", second.Recipient())
 	require.NoError(t, os.WriteFile(configuration, []byte(rule), 0600))
 	require.NoError(t, UpdateKeys(opts))
@@ -124,7 +124,7 @@ func TestUpdateKeysMixedTypesAlreadyCurrent(t *testing.T) {
 	rule := fmt.Sprintf("creation_rules:\n  - key_groups:\n      - age: [%s]\n        pgp: [0123456789012345678901234567890123456789]\n", identity.Recipient())
 	require.NoError(t, os.WriteFile(configuration, []byte(rule), 0600))
 	// No key service: the unchanged file must not require decryption.
-	require.NoError(t, UpdateKeys(Opts{InputPath: input, ConfigPath: configuration, Reorder: true}))
+	require.NoError(t, UpdateKeys(Opts{InputPath: input, ConfigPath: configuration, EnsureConfigOrder: true}))
 	after, err := os.ReadFile(input)
 	require.NoError(t, err)
 	require.Equal(t, before, after)

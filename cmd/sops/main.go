@@ -761,8 +761,8 @@ func main() {
 					Usage: `pre-approve all changes and run non-interactively`,
 				},
 				cli.BoolFlag{
-					Name:  "reorder",
-					Usage: "update the file when only the recipient order within a key type changes",
+					Name:  "ensure-config-order",
+					Usage: "also update the file when recipient order within a key type differs from the configuration",
 				},
 				cli.StringFlag{
 					Name:  "input-type",
@@ -787,13 +787,13 @@ func main() {
 				failedCounter := 0
 				for _, path := range c.Args() {
 					err := updatekeys.UpdateKeys(updatekeys.Opts{
-						InputPath:       path,
-						ShamirThreshold: c.Int("shamir-secret-sharing-threshold"),
-						KeyServices:     keyservices(c),
-						Interactive:     !c.Bool("yes"),
-						Reorder:         c.Bool("reorder"),
-						ConfigPath:      configPath,
-						InputType:       c.String("input-type"),
+						InputPath:         path,
+						ShamirThreshold:   c.Int("shamir-secret-sharing-threshold"),
+						KeyServices:       keyservices(c),
+						Interactive:       !c.Bool("yes"),
+						EnsureConfigOrder: c.Bool("ensure-config-order"),
+						ConfigPath:        configPath,
+						InputType:         c.String("input-type"),
 					})
 
 					if c.NArg() == 1 {

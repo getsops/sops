@@ -14,14 +14,14 @@ import (
 
 // Opts represents key operation options and config
 type Opts struct {
-	InputPath       string
-	ShamirThreshold int
-	KeyServices     []keyservice.KeyServiceClient
-	DecryptionOrder []string
-	Interactive     bool
-	Reorder         bool
-	ConfigPath      string
-	InputType       string
+	InputPath         string
+	ShamirThreshold   int
+	KeyServices       []keyservice.KeyServiceClient
+	DecryptionOrder   []string
+	Interactive       bool
+	EnsureConfigOrder bool
+	ConfigPath        string
+	InputType         string
 }
 
 // UpdateKeys update the keys for a given file
@@ -60,7 +60,7 @@ func updateFile(opts Opts) error {
 		return fmt.Errorf("The config file %s does not contain any creation rule", opts.ConfigPath)
 	}
 
-	diffs := common.DiffKeyGroups(tree.Metadata.KeyGroups, conf.KeyGroups, opts.Reorder)
+	diffs := common.DiffKeyGroups(tree.Metadata.KeyGroups, conf.KeyGroups, opts.EnsureConfigOrder)
 	keysWillChange := false
 	for _, diff := range diffs {
 		if len(diff.Added) > 0 || len(diff.Removed) > 0 || diff.OrderChanged {

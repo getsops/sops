@@ -17,6 +17,7 @@ func TestDiffKeyGroupsOrder(t *testing.T) {
 	first := &age.MasterKey{Recipient: "first"}
 	second := &age.MasterKey{Recipient: "second"}
 	pgpKey := &pgp.MasterKey{Fingerprint: "fingerprint"}
+	otherPGPKey := &pgp.MasterKey{Fingerprint: "other fingerprint"}
 	tests := []struct {
 		name           string
 		ours, theirs   []sops.KeyGroup
@@ -54,6 +55,44 @@ func TestDiffKeyGroupsOrder(t *testing.T) {
 			theirs:       []sops.KeyGroup{{second}},
 			compareOrder: true,
 			added:        1, removed: 1,
+		},
+		{
+			name:         "reorder alongside addition of a key type",
+			ours:         []sops.KeyGroup{{first, second}},
+			theirs:       []sops.KeyGroup{{second, first, pgpKey}},
+			compareOrder: true,
+			orderChanged: true,
+			added:        1,
+		},
+		{
+			name:   "reorder alongside addition is not reported by default",
+			ours:   []sops.KeyGroup{{first, second}},
+			theirs: []sops.KeyGroup{{second, first, pgpKey}},
+			added:  1,
+		},
+		{
+			name:         "reorder alongside a length change in another type",
+			ours:         []sops.KeyGroup{{first, second, pgpKey, otherPGPKey}},
+			theirs:       []sops.KeyGroup{{second, first, pgpKey}},
+			compareOrder: true,
+			orderChanged: true,
+			removed:      1,
+		},
+		{
+			name:         "reorder alongside a replacement in another type",
+			ours:         []sops.KeyGroup{{first, second, pgpKey}},
+			theirs:       []sops.KeyGroup{{second, first, otherPGPKey}},
+			compareOrder: true,
+			orderChanged: true,
+			added:        1,
+			removed:      1,
+		},
+		{
+			name:         "reorder alongside different duplicate counts in another type",
+			ours:         []sops.KeyGroup{{first, second, pgpKey, pgpKey, otherPGPKey}},
+			theirs:       []sops.KeyGroup{{second, first, pgpKey, otherPGPKey, otherPGPKey}},
+			compareOrder: true,
+			orderChanged: true,
 		},
 		{
 			name:         "extra duplicate is not an order change",

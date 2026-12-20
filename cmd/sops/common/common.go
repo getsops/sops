@@ -424,7 +424,7 @@ func max(a, b int) int {
 }
 
 // DiffKeyGroups compares key groups by position. If compareOrder is true, it
-// also reports order-only changes within each key type.
+// also reports a reorder within any key type whose membership is unchanged.
 func DiffKeyGroups(ours, theirs []sops.KeyGroup, compareOrder bool) []Diff {
 	var diffs []Diff
 	for i := 0; i < max(len(ours), len(theirs)); i++ {
@@ -454,7 +454,7 @@ func DiffKeyGroups(ours, theirs []sops.KeyGroup, compareOrder bool) []Diff {
 				diff.Removed = append(diff.Removed, key)
 			}
 		}
-		if compareOrder && len(diff.Added) == 0 && len(diff.Removed) == 0 {
+		if compareOrder {
 			diff.OrderChanged = keyOrderChanged(ourGroup, theirGroup)
 		}
 		diffs = append(diffs, diff)
@@ -462,8 +462,8 @@ func DiffKeyGroups(ours, theirs []sops.KeyGroup, compareOrder bool) []Diff {
 	return diffs
 }
 
-// The stores serialize keys separately by type, so only within-type order is
-// meaningful.
+// The stores serialize keys separately by type. Only compare order for types
+// with the same keys, including duplicates, on both sides.
 func keyOrderChanged(ours, theirs sops.KeyGroup) bool {
 	byType := func(group sops.KeyGroup) map[string][]string {
 		result := make(map[string][]string)
@@ -474,32 +474,25 @@ func keyOrderChanged(ours, theirs sops.KeyGroup) bool {
 		return result
 	}
 	ourOrder, theirOrder := byType(ours), byType(theirs)
-	if len(ourOrder) != len(theirOrder) {
-		return false
-	}
-	changed := false
+keyTypes:
 	for kind, ourKeys := range ourOrder {
 		theirKeys := theirOrder[kind]
-		if len(ourKeys) != len(theirKeys) {
-			return false
+		if len(ourKeys) != len(theirKeys) || slices.Equal(ourKeys, theirKeys) {
+			continue
 		}
-		if !slices.Equal(ourKeys, theirKeys) {
-			// The membership diff uses sets, so check multiplicity before
-			// calling a change involving duplicate keys a reorder.
-			counts := make(map[string]int, len(ourKeys))
-			for _, key := range ourKeys {
-				counts[key]++
-			}
-			for _, key := range theirKeys {
-				counts[key]--
-				if counts[key] < 0 {
-					return false
-				}
-			}
-			changed = true
+		counts := make(map[string]int, len(ourKeys))
+		for _, key := range ourKeys {
+			counts[key]++
 		}
+		for _, key := range theirKeys {
+			counts[key]--
+			if counts[key] < 0 {
+				continue keyTypes
+			}
+		}
+		return true
 	}
-	return changed
+	return false
 }
 
 // PrettyPrintDiffs prints a slice of Diff objects to stdout
