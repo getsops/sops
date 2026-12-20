@@ -608,6 +608,10 @@ func (tree Tree) Encrypt(key []byte, cipher Cipher) (string, error) {
 	return fmt.Sprintf("%X", hash.Sum(nil)), nil
 }
 
+type DecryptOptions struct {
+	AcceptUnencryptedComments bool
+}
+
 // Decrypt walks over the tree and decrypts all values with the provided cipher,
 // except those whose key ends with the UnencryptedSuffix specified on the Metadata struct,
 // those not ending with EncryptedSuffix, if EncryptedSuffix is provided (by default it is not),
@@ -616,7 +620,10 @@ func (tree Tree) Encrypt(key []byte, cipher Cipher) (string, error) {
 // If decryption is successful, it returns the MAC for the decrypted tree
 // (all values if MACOnlyEncrypted is false, or only over values which end
 // up decrypted if MACOnlyEncrypted is true).
-func (tree Tree) Decrypt(key []byte, cipher Cipher) (string, error) {
+func (tree Tree) DecryptWithOptions(key []byte, cipher Cipher, options *DecryptOptions) (string, error) {
+	if options == nil {
+		return "", fmt.Errorf("options must not be nil")
+	}
 	log.Debug("Decrypting tree")
 	audit.SubmitEvent(audit.DecryptEvent{
 		File: tree.FilePath,
@@ -638,6 +645,9 @@ func (tree Tree) Decrypt(key []byte, cipher Cipher) (string, error) {
 				if isComment {
 					v, err = cipher.Decrypt(c.Value, key, pathString)
 					if err != nil {
+						if !options.AcceptUnencryptedComments {
+							return nil, fmt.Errorf("Found unexpected unencrypted comment in file. Error: %w", err)
+						}
 						// Assume the comment was not encrypted in the first place
 						log.WithField("comment", c.Value).
 							Warn("Found possibly unencrypted comment in file. " +
@@ -680,6 +690,14 @@ func (tree Tree) Decrypt(key []byte, cipher Cipher) (string, error) {
 		}
 	}
 	return fmt.Sprintf("%X", hash.Sum(nil)), nil
+}
+
+// Backwards compatibility helper for DecryptWithOptions.
+func (tree Tree) Decrypt(key []byte, cipher Cipher) (string, error) {
+	options := &DecryptOptions{
+		AcceptUnencryptedComments: true, // for backwards compatibility, will change in the future
+	}
+	return tree.DecryptWithOptions(key, cipher, options)
 }
 
 // GenerateDataKey generates a new random data key and encrypts it with all MasterKeys.
