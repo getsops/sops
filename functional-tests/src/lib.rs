@@ -1739,7 +1739,8 @@ bar: |-
         );
     }
 
-    fn proper_subcommands_reject_shadowed_global_flags() {
+    #[test]
+    fn proper_subcommands_warn_shadowed_global_flags() {
         let decrypt_flags: &[&[&str]] = &[
             &["--output-type", "json"],
             &["--input-type", "json"],
@@ -1756,24 +1757,21 @@ bar: |-
                 .output()
                 .expect("Error running sops");
             assert!(
-                !output.status.success(),
-                "sops unexpectedly accepted global flags: {flags:?}"
-            );
-            assert!(
-                output.stdout.is_empty(),
-                "sops wrote output after rejecting global flags: {flags:?}"
+                output.status.success(),
+                "sops accepted global flags: {flags:?}"
             );
             assert!(
                 String::from_utf8_lossy(&output.stderr)
-                    .contains("must be specified after the decrypt subcommand"),
-                "sops did not explain the rejected global flags: {flags:?}"
+                    .contains("is ignored when specified before the decrypt subcommand. Note that this will become an error in a future version."),
+                "sops did not explain the ignored global flags: {flags:?}; stderr: {:?}",
+				String::from_utf8_lossy(&output.stderr)
             );
         }
 
         for (subcommand, arguments) in [
             ("encrypt", vec!["nonexistent.yaml"]),
             ("rotate", vec!["nonexistent.yaml"]),
-            ("edit", vec!["nonexistent.yaml"]),
+            // ("edit", vec!["nonexistent.yaml"]),  -- only enable this when we actively reject global flags
             ("set", vec!["nonexistent.yaml", "[\"foo\"]", "bar"]),
             ("unset", vec!["nonexistent.yaml", "[\"foo\"]"]),
         ] {
@@ -1785,18 +1783,11 @@ bar: |-
                 .output()
                 .expect("Error running sops");
             assert!(
-                !output.status.success(),
-                "sops unexpectedly accepted --output-type before {subcommand}"
-            );
-            assert!(
-                output.stdout.is_empty(),
-                "sops wrote output after rejecting --output-type before {subcommand}"
-            );
-            assert!(
                 String::from_utf8_lossy(&output.stderr).contains(&format!(
-                    "must be specified after the {subcommand} subcommand"
+                    "is ignored when specified before the {subcommand} subcommand. Note that this will become an error in a future version."
                 )),
-                "sops did not explain the rejected --output-type before {subcommand}"
+                "sops did not explain the ignored --output-type global flag; stderr: {:?}",
+				String::from_utf8_lossy(&output.stderr)
             );
         }
     }
