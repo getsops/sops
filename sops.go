@@ -646,7 +646,7 @@ func (tree Tree) DecryptWithOptions(key []byte, cipher Cipher, options *DecryptO
 					v, err = cipher.Decrypt(c.Value, key, pathString)
 					if err != nil {
 						if !options.AcceptUnencryptedComments {
-							return nil, fmt.Errorf("Found possibly unencrypted comment in file that should not be there. Error: %w", err)
+							return nil, fmt.Errorf("Found unexpected unencrypted comment in file. Error: %w", err)
 						}
 						// Assume the comment was not encrypted in the first place
 						log.WithField("comment", c.Value).

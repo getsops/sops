@@ -105,7 +105,7 @@ func main() {
 	acceptUnencryptedCommentsFlags := []cli.Flag{
 		cli.BoolTFlag{
 			Name:  "accept-unencrypted-comments",
-			Usage: "Whether to accept unencrypted comments in SOPS encrypted files. These should only be there if the file was edited after encryption, or when encrypted by a very old SOPS (2.x or 1.x) version (option defaults to true, need to explicitly set to false to disable; note that this default will change eventually)",
+			Usage: "Whether to accept unencrypted comments in SOPS encrypted files. Unencrypted comments should only be present if the file was edited after encryption, or when encrypted was performed by a legacy SOPS (2.x or 1.x) version. (defeault: true. set to false to disable)",
 		},
 	}
 	app.Name = "sops"
