@@ -94,7 +94,7 @@ func Run(opts Opts) error {
 				return err
 			}
 
-			diffs := common.DiffKeyGroups(tree.Metadata.KeyGroups, conf.KeyGroups)
+			diffs := common.DiffKeyGroups(tree.Metadata.KeyGroups, conf.KeyGroups, false)
 			keysWillChange := false
 			for _, diff := range diffs {
 				if len(diff.Added) > 0 || len(diff.Removed) > 0 {
