@@ -74,6 +74,18 @@ func warnMoreThanOnePositionalArgument(c *cli.Context) {
 	}
 }
 
+func warnGlobalFlagsShadowedBySubcommand(c *cli.Context) {
+	for _, flag := range c.Command.Flags {
+		name := strings.TrimSpace(strings.SplitN(flag.GetName(), ",", 2)[0])
+		if name == "verbose" {
+			continue
+		}
+		if c.GlobalIsSet(name) && !c.IsSet(name) {
+			log.Warn(fmt.Sprintf("--%s is ignored when specified before the %s subcommand. Note that this will become an error in a future version.", name, c.Command.Name))
+		}
+	}
+}
+
 func main() {
 	cli.VersionPrinter = version.PrintVersion
 	app := cli.NewApp()
@@ -169,6 +181,7 @@ func main() {
 					Name:  "bash",
 					Usage: fmt.Sprintf("Generate bash completions. To load completions: `$ source <(%s completion bash)`", app.Name),
 					Action: func(c *cli.Context) error {
+						warnGlobalFlagsShadowedBySubcommand(c)
 						fmt.Fprint(c.App.Writer, GenBashCompletion(app.Name))
 						return nil
 					},
@@ -177,6 +190,7 @@ func main() {
 					Name:  "zsh",
 					Usage: fmt.Sprintf("Generate zsh completions. To load completions: `$ source <(%s completion zsh)`", app.Name),
 					Action: func(c *cli.Context) error {
+						warnGlobalFlagsShadowedBySubcommand(c)
 						fmt.Fprint(c.App.Writer, GenZshCompletion(app.Name))
 						return nil
 					},
@@ -210,6 +224,7 @@ func main() {
 				},
 			}, keyserviceFlags...),
 			Action: func(c *cli.Context) error {
+				warnGlobalFlagsShadowedBySubcommand(c)
 				if c.NArg() != 2 {
 					return common.NewExitError(fmt.Errorf("error: missing file to decrypt"), codes.ErrorGeneric)
 				}
@@ -324,6 +339,7 @@ func main() {
 				},
 			}, keyserviceFlags...),
 			Action: func(c *cli.Context) error {
+				warnGlobalFlagsShadowedBySubcommand(c)
 				if c.NArg() != 2 {
 					return common.NewExitError(fmt.Errorf("error: missing file to decrypt"), codes.ErrorGeneric)
 				}
@@ -407,6 +423,7 @@ func main() {
 				},
 			}, keyserviceFlags...),
 			Action: func(c *cli.Context) error {
+				warnGlobalFlagsShadowedBySubcommand(c)
 				if c.Bool("verbose") || c.GlobalBool("verbose") {
 					logging.SetLevel(logrus.DebugLevel)
 				}
@@ -495,6 +512,7 @@ func main() {
 				},
 			},
 			Action: func(c *cli.Context) error {
+				warnGlobalFlagsShadowedBySubcommand(c)
 				if c.Bool("verbose") || c.GlobalBool("verbose") {
 					logging.SetLevel(logrus.DebugLevel)
 				}
@@ -521,6 +539,7 @@ func main() {
 				},
 			},
 			Action: func(c *cli.Context) error {
+				warnGlobalFlagsShadowedBySubcommand(c)
 				if c.NArg() < 1 {
 					return common.NewExitError("Error: no file specified", codes.NoFileSpecified)
 				}
@@ -608,6 +627,7 @@ func main() {
 						},
 					}, keyserviceFlags...),
 					Action: func(c *cli.Context) error {
+						warnGlobalFlagsShadowedBySubcommand(c)
 						pgpFps := c.StringSlice("pgp")
 						kmsArns := c.StringSlice("kms")
 						gcpKmses := c.StringSlice("gcp-kms")
@@ -692,6 +712,7 @@ func main() {
 					ArgsUsage: `[index]`,
 
 					Action: func(c *cli.Context) error {
+						warnGlobalFlagsShadowedBySubcommand(c)
 						if c.NArg() != 1 {
 							return common.NewExitError(fmt.Errorf("error: exactly one positional argument (index) required"), codes.ErrorGeneric)
 						}
@@ -736,6 +757,7 @@ func main() {
 				},
 			}, keyserviceFlags...),
 			Action: func(c *cli.Context) error {
+				warnGlobalFlagsShadowedBySubcommand(c)
 				var err error
 				var configPath string
 				if c.GlobalString("config") != "" {
@@ -822,6 +844,7 @@ func main() {
 				},
 			}, keyserviceFlags...),
 			Action: func(c *cli.Context) error {
+				warnGlobalFlagsShadowedBySubcommand(c)
 				if c.Bool("verbose") {
 					logging.SetLevel(logrus.DebugLevel)
 				}
@@ -1016,6 +1039,7 @@ func main() {
 				},
 			}, keyserviceFlags...),
 			Action: func(c *cli.Context) error {
+				warnGlobalFlagsShadowedBySubcommand(c)
 				if c.Bool("verbose") {
 					logging.SetLevel(logrus.DebugLevel)
 				}
@@ -1202,6 +1226,7 @@ func main() {
 				},
 			}, keyserviceFlags...),
 			Action: func(c *cli.Context) error {
+				warnGlobalFlagsShadowedBySubcommand(c)
 				if c.Bool("verbose") {
 					logging.SetLevel(logrus.DebugLevel)
 				}
@@ -1376,6 +1401,7 @@ func main() {
 				},
 			}, keyserviceFlags...),
 			Action: func(c *cli.Context) error {
+				warnGlobalFlagsShadowedBySubcommand(c)
 				if c.Bool("verbose") {
 					logging.SetLevel(logrus.DebugLevel)
 				}
@@ -1490,6 +1516,7 @@ func main() {
 				},
 			}, keyserviceFlags...),
 			Action: func(c *cli.Context) error {
+				warnGlobalFlagsShadowedBySubcommand(c)
 				if c.Bool("verbose") {
 					logging.SetLevel(logrus.DebugLevel)
 				}
@@ -1618,6 +1645,7 @@ func main() {
 				},
 			}, keyserviceFlags...),
 			Action: func(c *cli.Context) error {
+				warnGlobalFlagsShadowedBySubcommand(c)
 				if c.Bool("verbose") {
 					logging.SetLevel(logrus.DebugLevel)
 				}
