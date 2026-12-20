@@ -52,9 +52,9 @@ type cacheEntry struct {
 
 func evictEntry(key any, entry *cacheEntry) {
 	entry.mu.Lock()
+	defer entry.mu.Unlock()
 	clear(entry.data)
 	entry.cleared = true
-	entry.mu.Unlock()
 	fileStreamCache.CompareAndDelete(key, entry)
 }
 
@@ -113,6 +113,20 @@ func readLimited(path string, maxBytes int64) ([]byte, error) {
 	return b, nil
 }
 
+func (e *cacheEntry) copyData() ([]byte, bool, error) {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	if e.err != nil {
+		return nil, false, e.err
+	}
+	if e.cleared {
+		return nil, true, nil
+	}
+	b := make([]byte, len(e.data))
+	copy(b, e.data)
+	return b, false, nil
+}
+
 func readStream(path string) ([]byte, error) {
 	for {
 		val, _ := fileStreamCache.LoadOrStore(path, &cacheEntry{})
@@ -121,9 +135,9 @@ func readStream(path string) ([]byte, error) {
 		entry.once.Do(func() {
 			b, err := readLimited(path, maxStreamSize)
 			entry.mu.Lock()
+			defer entry.mu.Unlock()
 			if err != nil {
 				entry.err = err
-				entry.mu.Unlock()
 				fileStreamCache.CompareAndDelete(path, entry)
 				return
 			}
@@ -132,22 +146,15 @@ func readStream(path string) ([]byte, error) {
 			} else {
 				clear(b)
 			}
-			entry.mu.Unlock()
 		})
 
-		entry.mu.RLock()
-		if entry.err != nil {
-			err := entry.err
-			entry.mu.RUnlock()
+		b, cleared, err := entry.copyData()
+		if err != nil {
 			return nil, err
 		}
-		if entry.cleared {
-			entry.mu.RUnlock()
+		if cleared {
 			continue
 		}
-		b := make([]byte, len(entry.data))
-		copy(b, entry.data)
-		entry.mu.RUnlock()
 		return b, nil
 	}
 }
