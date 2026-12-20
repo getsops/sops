@@ -114,6 +114,29 @@ func TestRepeatedKeyCommentIsAddedOnce(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(string(encoded), "note mid"))
 }
 
+func TestEmptyValuesRoundTrip(t *testing.T) {
+	input := []byte("[app]\ndebug = \nname = x\ndriver = log\ndriver = \n")
+	store := Store{}
+
+	branches, err := store.treeBranchesFromIni(input)
+	assert.NoError(t, err)
+
+	section := branches[0][1].Value.(sops.TreeBranch)
+	assert.Equal(t, sops.TreeBranch{
+		{Key: "debug", Value: ""},
+		{Key: "name", Value: "x"},
+		{Key: "driver", Value: "log"},
+		{Key: "driver", Value: ""},
+	}, section)
+
+	encoded, err := store.iniFromTreeBranches(branches)
+	assert.NoError(t, err)
+
+	decoded, err := store.treeBranchesFromIni(encoded)
+	assert.NoError(t, err)
+	assert.Equal(t, branches, decoded)
+}
+
 func TestEncodeSimpleIni(t *testing.T) {
 	branches := sops.TreeBranches{
 		sops.TreeBranch{

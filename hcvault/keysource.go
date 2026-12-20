@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -20,79 +19,30 @@ import (
 	"github.com/mitchellh/go-homedir"
 	"github.com/sirupsen/logrus"
 
+	"github.com/getsops/sops/v3/internal"
 	"github.com/getsops/sops/v3/logging"
 )
 
 const (
 	// KeyTypeIdentifier is the string used to identify a Vault MasterKey.
 	KeyTypeIdentifier = "hc_vault"
-	// SopsHCVaultAllowlist can be set as an environment variable with a string list
-	// of age keys as value.
+	// SopsHCVaultAllowlist can be set as an environment variable with an
+	// allowlist as a value.
 	SopsHCVaultAllowlist = "SOPS_HC_VAULT_ALLOWLIST"
 	// Special value for allowlist that allows all hosts
-	AllowlistAllHosts = "all"
+	AllowlistAllHosts = internal.AllowlistAllHosts
 	// Special value for allowlist that allows no hosts
-	AllowlistNoHosts = "none"
+	AllowlistNoHosts = internal.AllowlistNoHosts
 	// Default value of allowlist. Should eventually be changed to "none".
 	AllowlistDefault = AllowlistAllHosts
 )
 
-type allowList struct {
-	All  bool
-	URIs []string
-}
-
-func (al *allowList) Allows(address string) bool {
-	if al.All {
-		return true
-	}
-	if !strings.HasSuffix(address, "/") {
-		address = address + "/"
-	}
-	for _, uri := range al.URIs {
-		if strings.HasPrefix(address, uri) {
-			return true
-		}
-	}
-	return false
-}
-
-func parseAllowlistString(allowlistStr string) (allowList, error) {
-	switch allowlistStr {
-	case AllowlistAllHosts:
-		return allowList{
-			All:  true,
-			URIs: nil,
-		}, nil
-	case AllowlistNoHosts:
-		return allowList{
-			All:  false,
-			URIs: nil,
-		}, nil
-	}
-	uris := strings.Split(allowlistStr, ",")
-	for idx, uri := range uris {
-		uri = strings.Trim(uri, " ")
-		if uri == "" {
-			return allowList{}, fmt.Errorf("%s's entry %d is empty", SopsHCVaultAllowlist, idx+1)
-		}
-		if !strings.HasSuffix(uri, "/") {
-			uri = uri + "/"
-		}
-		uris[idx] = uri
-	}
-	return allowList{
-		All:  false,
-		URIs: uris,
-	}, nil
-}
-
-func getAllowlist() (allowList, error) {
+func getAllowlist() (internal.AllowList, error) {
 	var allowlistStr = AllowlistDefault
 	if allowlist, ok := os.LookupEnv(SopsHCVaultAllowlist); ok && len(allowlist) > 0 {
 		allowlistStr = allowlist
 	}
-	return parseAllowlistString(allowlistStr)
+	return internal.ParseAllowlistString(allowlistStr, SopsHCVaultAllowlist)
 }
 
 func init() {
@@ -184,7 +134,6 @@ func NewMasterKeyFromURI(uri string) (*MasterKey, error) {
 	}
 	u.Path = ""
 	return NewMasterKey(u.String(), enginePath, keyName), nil
-
 }
 
 // NewMasterKey creates a new MasterKey from a Vault address, Transit backend
@@ -226,6 +175,11 @@ func (key *MasterKey) Encrypt(dataKey []byte) error {
 // EncryptContext takes a SOPS data key, encrypts it with Vault Transit, and stores
 // the result in the EncryptedKey field.
 func (key *MasterKey) EncryptContext(ctx context.Context, dataKey []byte) error {
+	err := key.validate()
+	if err != nil {
+		return err
+	}
+
 	fullPath := key.encryptPath()
 
 	client, err := vaultClient(key.VaultAddress, key.token, key.httpClient)
@@ -278,6 +232,11 @@ func (key *MasterKey) Decrypt() ([]byte, error) {
 
 // DecryptContext decrypts the EncryptedKey field with Vault Transit and returns the result.
 func (key *MasterKey) DecryptContext(ctx context.Context) ([]byte, error) {
+	err := key.validate()
+	if err != nil {
+		return nil, err
+	}
+
 	fullPath := key.decryptPath()
 
 	client, err := vaultClient(key.VaultAddress, key.token, key.httpClient)
@@ -330,12 +289,47 @@ func (key *MasterKey) TypeToIdentifier() string {
 
 // encryptPath returns the path for Encrypt requests.
 func (key *MasterKey) encryptPath() string {
-	return path.Join(key.EnginePath, "encrypt", key.KeyName)
+	return key.EnginePath + "/encrypt/" + key.KeyName
 }
 
 // decryptPath returns the path for Decrypt requests.
 func (key *MasterKey) decryptPath() string {
-	return path.Join(key.EnginePath, "decrypt", key.KeyName)
+	return key.EnginePath + "/decrypt/" + key.KeyName
+}
+
+// getSegmentRE returns a regular expression that can be used to validate
+// one segment of EnginePath, and the whole of KeyName.
+func getSegmentRE() *regexp.Regexp {
+	return regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+}
+
+// validate checks whether VaultAddress, EnginePath, and KeyName can be used.
+func (key *MasterKey) validate() error {
+	// Check allowlist
+	allowlist, err := getAllowlist()
+	if err != nil {
+		return err
+	}
+	if !allowlist.Allows(key.VaultAddress) {
+		return fmt.Errorf("Allowlist does not allow %q", key.VaultAddress)
+	}
+
+	segmentRE := getSegmentRE()
+
+	// Check KeyName
+	if !segmentRE.Match([]byte(key.KeyName)) {
+		return fmt.Errorf("Invalid Vault key name: %q", key.KeyName)
+	}
+
+	// Check EnginePath
+	parts := strings.Split(key.EnginePath, "/")
+	for _, part := range parts {
+		if !segmentRE.Match([]byte(part)) {
+			return fmt.Errorf("Invalid Vault engine path: %q", key.EnginePath)
+		}
+	}
+
+	return nil
 }
 
 // encryptPayload returns the payload for an encrypt request of the dataKey.
@@ -397,14 +391,6 @@ func dataKeyFromSecret(secret *api.Secret) ([]byte, error) {
 func vaultClient(address, token string, hc *http.Client) (*api.Client, error) {
 	cfg := api.DefaultConfig()
 	cfg.Address = address
-
-	allowlist, err := getAllowlist()
-	if err != nil {
-		return nil, err
-	}
-	if !allowlist.Allows(address) {
-		return nil, fmt.Errorf("Allowlist does not allow %s", address)
-	}
 
 	if hc != nil {
 		cfg.HttpClient = hc
@@ -477,7 +463,15 @@ func engineAndKeyFromPath(fullPath string) (enginePath, keyName string, err erro
 	fullPath = strings.Trim(fullPath, "/")
 	dirs := strings.Split(fullPath, "/")
 
+	segmentRE := getSegmentRE()
+	for _, dir := range dirs {
+		if !segmentRE.Match([]byte(dir)) {
+			err = fmt.Errorf("Invalid Vault path: %q", fullPath)
+			return
+		}
+	}
+
 	keyName = dirs[len(dirs)-1]
-	enginePath = path.Join(dirs[1 : len(dirs)-2]...)
+	enginePath = strings.Join(dirs[1:len(dirs)-2], "/")
 	return
 }

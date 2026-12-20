@@ -27,16 +27,17 @@ func init() {
 
 // Opts represents publish options and config
 type Opts struct {
-	Interactive     bool
-	Cipher          sops.Cipher
-	ConfigPath      string
-	InputPath       string
-	KeyServices     []keyservice.KeyServiceClient
-	DecryptionOrder []string
-	InputStore      sops.Store
-	OmitExtensions  bool
-	Recursive       bool
-	RootPath        string
+	Interactive               bool
+	Cipher                    sops.Cipher
+	ConfigPath                string
+	InputPath                 string
+	KeyServices               []keyservice.KeyServiceClient
+	DecryptionOrder           []string
+	InputStore                sops.Store
+	OmitExtensions            bool
+	Recursive                 bool
+	RootPath                  string
+	AcceptUnencryptedComments bool
 }
 
 // Run publish operation
@@ -82,11 +83,12 @@ func Run(opts Opts) error {
 		if len(conf.KeyGroups[0]) != 0 {
 			log.Debug("Re-encrypting tree before publishing")
 			_, err = common.DecryptTree(common.DecryptTreeOpts{
-				Cipher:          opts.Cipher,
-				IgnoreMac:       false,
-				Tree:            tree,
-				KeyServices:     opts.KeyServices,
-				DecryptionOrder: opts.DecryptionOrder,
+				Cipher:                    opts.Cipher,
+				IgnoreMac:                 false,
+				Tree:                      tree,
+				KeyServices:               opts.KeyServices,
+				DecryptionOrder:           opts.DecryptionOrder,
+				AcceptUnencryptedComments: opts.AcceptUnencryptedComments,
 			})
 			if err != nil {
 				return err
@@ -139,11 +141,12 @@ func Run(opts Opts) error {
 		}
 	case *publish.VaultDestination:
 		_, err = common.DecryptTree(common.DecryptTreeOpts{
-			Cipher:          opts.Cipher,
-			IgnoreMac:       false,
-			Tree:            tree,
-			KeyServices:     opts.KeyServices,
-			DecryptionOrder: opts.DecryptionOrder,
+			Cipher:                    opts.Cipher,
+			IgnoreMac:                 false,
+			Tree:                      tree,
+			KeyServices:               opts.KeyServices,
+			DecryptionOrder:           opts.DecryptionOrder,
+			AcceptUnencryptedComments: opts.AcceptUnencryptedComments,
 		})
 		if err != nil {
 			return err

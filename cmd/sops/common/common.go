@@ -80,6 +80,8 @@ type DecryptTreeOpts struct {
 	IgnoreMac bool
 	// Cipher is the cryptographic cipher to use to decrypt the values inside the tree
 	Cipher sops.Cipher
+	// Whether to accept unencrypted comments.
+	AcceptUnencryptedComments bool
 }
 
 // DecryptTree decrypts the tree passed in through the DecryptTreeOpts and additionally returns the decrypted data key
@@ -88,7 +90,10 @@ func DecryptTree(opts DecryptTreeOpts) (dataKey []byte, err error) {
 	if err != nil {
 		return nil, NewExitError(err, codes.CouldNotRetrieveKey)
 	}
-	computedMac, err := opts.Tree.Decrypt(dataKey, opts.Cipher)
+	options := &sops.DecryptOptions{
+		AcceptUnencryptedComments: opts.AcceptUnencryptedComments,
+	}
+	computedMac, err := opts.Tree.DecryptWithOptions(dataKey, opts.Cipher, options)
 	if err != nil {
 		return nil, NewExitError(fmt.Sprintf("Error decrypting tree: %s", err), codes.ErrorDecryptingTree)
 	}
