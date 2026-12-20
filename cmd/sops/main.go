@@ -859,7 +859,7 @@ func main() {
 			}, append(keyserviceFlags, acceptUnencryptedCommentsFlags...)...),
 			Action: func(c *cli.Context) error {
 				warnGlobalFlagsShadowedBySubcommand(c)
-				if c.Bool("verbose") {
+				if c.GlobalBool("verbose") {
 					logging.SetLevel(logrus.DebugLevel)
 				}
 				readFromStdin := c.NArg() == 0
@@ -1055,7 +1055,7 @@ func main() {
 			}, keyserviceFlags...),
 			Action: func(c *cli.Context) error {
 				warnGlobalFlagsShadowedBySubcommand(c)
-				if c.Bool("verbose") {
+				if c.GlobalBool("verbose") {
 					logging.SetLevel(logrus.DebugLevel)
 				}
 				readFromStdin := c.NArg() == 0
@@ -1242,7 +1242,7 @@ func main() {
 			}, append(keyserviceFlags, acceptUnencryptedCommentsFlags...)...),
 			Action: func(c *cli.Context) error {
 				warnGlobalFlagsShadowedBySubcommand(c)
-				if c.Bool("verbose") {
+				if c.GlobalBool("verbose") {
 					logging.SetLevel(logrus.DebugLevel)
 				}
 				if c.NArg() < 1 {
@@ -1417,7 +1417,7 @@ func main() {
 			}, append(keyserviceFlags, acceptUnencryptedCommentsFlags...)...),
 			Action: func(c *cli.Context) error {
 				warnGlobalFlagsShadowedBySubcommand(c)
-				if c.Bool("verbose") {
+				if c.GlobalBool("verbose") {
 					logging.SetLevel(logrus.DebugLevel)
 				}
 				if c.NArg() < 1 {
@@ -1533,7 +1533,7 @@ func main() {
 			}, append(keyserviceFlags, acceptUnencryptedCommentsFlags...)...),
 			Action: func(c *cli.Context) error {
 				warnGlobalFlagsShadowedBySubcommand(c)
-				if c.Bool("verbose") {
+				if c.GlobalBool("verbose") {
 					logging.SetLevel(logrus.DebugLevel)
 				}
 				if c.Bool("value-file") && c.Bool("value-stdin") {
@@ -1663,7 +1663,7 @@ func main() {
 			}, append(keyserviceFlags, acceptUnencryptedCommentsFlags...)...),
 			Action: func(c *cli.Context) error {
 				warnGlobalFlagsShadowedBySubcommand(c)
-				if c.Bool("verbose") {
+				if c.GlobalBool("verbose") {
 					logging.SetLevel(logrus.DebugLevel)
 				}
 				if c.NArg() != 2 {
