@@ -6,9 +6,11 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/getsops/sops/v3"
 	"github.com/getsops/sops/v3/cmd/sops/codes"
 	"github.com/getsops/sops/v3/cmd/sops/common"
 	"github.com/getsops/sops/v3/config"
+	"github.com/getsops/sops/v3/keys"
 	"github.com/getsops/sops/v3/keyservice"
 )
 
@@ -102,11 +104,25 @@ func updateFile(opts Opts) error {
 	if err != nil {
 		return common.NewExitError(err, codes.CouldNotRetrieveKey)
 	}
+	oldGroups := tree.Metadata.KeyGroups
 	tree.Metadata.KeyGroups = conf.KeyGroups
 	tree.Metadata.ShamirThreshold = shamirThreshold
-	errs := tree.Metadata.UpdateMasterKeysWithKeyServices(key, opts.KeyServices)
-	if len(errs) > 0 {
-		return fmt.Errorf("error updating one or more master keys: %s", errs)
+	toEncrypt := &tree.Metadata
+	// With a single key group every key encrypts the data key itself, so keys
+	// that stay keep their ciphertext and only added keys are encrypted. With
+	// several groups each key encrypts a Shamir share, and the shares are
+	// split again, so every key is encrypted anew.
+	if len(oldGroups) == 1 && len(conf.KeyGroups) == 1 {
+		toEncrypt = nil
+		if added := keepEncryptedKeys(conf.KeyGroups[0], oldGroups[0]); len(added) > 0 {
+			toEncrypt = &sops.Metadata{KeyGroups: []sops.KeyGroup{added}}
+		}
+	}
+	if toEncrypt != nil {
+		errs := toEncrypt.UpdateMasterKeysWithKeyServices(key, opts.KeyServices)
+		if len(errs) > 0 {
+			return fmt.Errorf("error updating one or more master keys: %s", errs)
+		}
 	}
 	output, err := store.EmitEncryptedFile(*tree)
 	if err != nil {
@@ -123,6 +139,24 @@ func updateFile(opts Opts) error {
 	}
 	log.Printf("File %s synced with new keys", opts.InputPath)
 	return nil
+}
+
+// keepEncryptedKeys replaces each key in group that is also in old with the
+// key from old, which carries the encrypted data key. It returns the keys
+// that are new to the group.
+func keepEncryptedKeys(group, old sops.KeyGroup) (added sops.KeyGroup) {
+	existing := make(map[string]keys.MasterKey, len(old))
+	for _, key := range old {
+		existing[key.ToString()] = key
+	}
+	for i, key := range group {
+		if kept, ok := existing[key.ToString()]; ok {
+			group[i] = kept
+		} else {
+			added = append(added, key)
+		}
+	}
+	return added
 }
 
 func min(a, b int) int {
