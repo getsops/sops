@@ -769,6 +769,10 @@ func main() {
 					Name:  "yes, y",
 					Usage: `pre-approve all changes and run non-interactively`,
 				},
+				cli.BoolFlag{
+					Name:  "ensure-config-order",
+					Usage: "also update the file when recipient order within a key type differs from the configuration",
+				},
 				cli.StringFlag{
 					Name:  "input-type",
 					Usage: "currently ini, json, yaml, dotenv and binary are supported. If not set, sops will use the file's extension to determine the type",
@@ -792,12 +796,13 @@ func main() {
 				failedCounter := 0
 				for _, path := range c.Args() {
 					err := updatekeys.UpdateKeys(updatekeys.Opts{
-						InputPath:       path,
-						ShamirThreshold: c.Int("shamir-secret-sharing-threshold"),
-						KeyServices:     keyservices(c),
-						Interactive:     !c.Bool("yes"),
-						ConfigPath:      configPath,
-						InputType:       c.String("input-type"),
+						InputPath:         path,
+						ShamirThreshold:   c.Int("shamir-secret-sharing-threshold"),
+						KeyServices:       keyservices(c),
+						Interactive:       !c.Bool("yes"),
+						EnsureConfigOrder: c.Bool("ensure-config-order"),
+						ConfigPath:        configPath,
+						InputType:         c.String("input-type"),
 					})
 
 					if c.NArg() == 1 {
