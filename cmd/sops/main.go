@@ -3,6 +3,7 @@ package main // import "github.com/getsops/sops/v3/cmd/sops"
 import (
 	"context"
 	encodingjson "encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -461,6 +462,7 @@ func main() {
 				if err != nil {
 					return toExitError(err)
 				}
+				skipped := 0
 				err = filepath.Walk(path, func(subPath string, info os.FileInfo, err error) error {
 					if err != nil {
 						return toExitError(err)
@@ -483,6 +485,11 @@ func main() {
 							Recursive:                 c.Bool("recursive"),
 							AcceptUnencryptedComments: c.Bool("accept-unencrypted-comments"),
 						})
+						if c.Bool("recursive") && errors.Is(err, config.ErrNoMatchingDestination) {
+							fmt.Fprintf(os.Stderr, "Skipping %s: no matching destination rule\n", subPath)
+							skipped++
+							return nil
+						}
 						if cliErr, ok := err.(*cli.ExitError); ok && cliErr != nil {
 							return cliErr
 						} else if err != nil {
@@ -493,6 +500,9 @@ func main() {
 				})
 				if err != nil {
 					return toExitError(err)
+				}
+				if skipped > 0 {
+					return common.NewExitError(fmt.Sprintf("Error: skipped %d file(s) with no matching destination rule", skipped), codes.NoMatchingDestinationRule)
 				}
 				return nil
 			},
