@@ -3,6 +3,7 @@ package main
 import (
 	"testing"
 
+	"github.com/getsops/sops/v3"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -18,5 +19,36 @@ func TestParseTreePathInvalid(t *testing.T) {
 		path, err := parseTreePath(arg)
 		assert.Error(t, err, arg)
 		assert.Nil(t, path, arg)
+	}
+}
+
+func TestJSONValueToTreeInsertableValue(t *testing.T) {
+	for _, tc := range []struct {
+		json     string
+		expected interface{}
+	}{
+		{`8080`, 8080},
+		{`-1`, -1},
+		{`123456789012`, 123456789012},
+		{`1234567890123456789`, 1234567890123456789},
+		{" 8080\n", 8080},
+		{`1.5`, 1.5},
+		{`1e3`, 1000.0},
+		{`12345678901234567890`, 12345678901234567890.0},
+		{`"8080"`, "8080"},
+		{`true`, true},
+		{`null`, nil},
+		{`{"a": 123456789012}`, sops.TreeBranch{sops.TreeItem{Key: "a", Value: 123456789012}}},
+	} {
+		value, err := jsonValueToTreeInsertableValue(tc.json)
+		assert.NoError(t, err, tc.json)
+		assert.Equal(t, tc.expected, value, tc.json)
+	}
+}
+
+func TestJSONValueToTreeInsertableValueInvalid(t *testing.T) {
+	for _, arg := range []string{``, `8080 1`, `8080, "a": 1`, `8080}`, `foo`} {
+		_, err := jsonValueToTreeInsertableValue(arg)
+		assert.Error(t, err, arg)
 	}
 }

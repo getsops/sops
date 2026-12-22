@@ -2637,6 +2637,13 @@ func jsonValueToTreeInsertableValue(jsonValue string) (interface{}, error) {
 		if err != nil {
 			return nil, common.NewExitError("Invalid --set value format", codes.ErrorInvalidSetFormat)
 		}
+	} else if kind == reflect.Float64 {
+		// encoding/json decodes every number as float64. Let the JSON store decode it, which keeps integers.
+		branches, err := (&json.Store{}).LoadPlainFile([]byte(`{"value":` + jsonValue + `}`))
+		if err != nil {
+			return nil, common.NewExitError("Invalid --set value format", codes.ErrorInvalidSetFormat)
+		}
+		return branches[0][0].Value, nil
 	}
 	// Fix for #461
 	// Attempt conversion to TreeBranches to handle yaml multidoc. If conversion fails it's
