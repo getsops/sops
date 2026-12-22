@@ -332,8 +332,12 @@ func (branch TreeBranch) Truncate(path []interface{}) (interface{}, error) {
 	for _, component := range path {
 		switch component := component.(type) {
 		case string:
+			currentBranch, ok := current.(TreeBranch)
+			if !ok {
+				return nil, fmt.Errorf("component ['%s'] is string, but tree part is not a map", component)
+			}
 			found := false
-			for _, item := range current.(TreeBranch) {
+			for _, item := range currentBranch {
 				if item.Key == component {
 					current = item.Value
 					found = true
@@ -344,7 +348,8 @@ func (branch TreeBranch) Truncate(path []interface{}) (interface{}, error) {
 				return nil, fmt.Errorf("component ['%s'] not found", component)
 			}
 		case int:
-			if reflect.ValueOf(current).Kind() != reflect.Slice {
+			// A TreeBranch is a slice as well, but it represents a map.
+			if _, ok := current.(TreeBranch); ok || reflect.ValueOf(current).Kind() != reflect.Slice {
 				return nil, fmt.Errorf("component [%d] is integer, but tree part is not a slice", component)
 			}
 			position := component
