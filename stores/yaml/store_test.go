@@ -1,6 +1,8 @@
 package yaml
 
 import (
+	"bytes"
+	"io"
 	"testing"
 
 	"github.com/getsops/sops/v3"
@@ -479,47 +481,192 @@ rootunique:
   line 3: mapping key "hello" already defined at line 2`, err.Error())
 }
 
-func TestMergeKey(t *testing.T) {
+// treeToMap converts a tree to the types go-yaml uses, without comments.
+func treeToMap(t *testing.T, in interface{}) interface{} {
+	switch in := in.(type) {
+	case sops.TreeBranch:
+		result := make(map[string]interface{})
+		for _, item := range in {
+			if _, ok := item.Key.(sops.Comment); ok {
+				continue
+			}
+			key := item.Key.(string)
+			assert.NotContains(t, result, key, "duplicate key")
+			result[key] = treeToMap(t, item.Value)
+		}
+		return result
+	case []interface{}:
+		result := make([]interface{}, 0)
+		for _, item := range in {
+			if _, ok := item.(sops.Comment); !ok {
+				result = append(result, treeToMap(t, item))
+			}
+		}
+		return result
+	default:
+		return in
+	}
+}
+
+const mergeAnchors = `
+a: &a {x: 1, y: 2}
+b: &b {y: 3, z: {deep: 4}}
+c: &c
+  <<: *a
+  x: 5
+  w: [1, {<<: *b}]
+d: &d
+  <<: [*c, *b]
+  v: null
+empty: &empty {}
+`
+
+// The loaded data must be what go-yaml's Unmarshal() returns.
+func TestMergeKeySameDataAsGoYAML(t *testing.T) {
+	for _, in := range []string{
+		"r: {<<: *a}",
+		"r: {<<: *a, x: 9}",
+		"r: {x: 9, <<: *a}",
+		"r: {n: 0, <<: *a, x: null}",
+		"r: {<<: [*a, *b]}",
+		"r: {<<: [*b, *a], z: 1}",
+		"r: {<<: {p: 1, <<: *a, x: 7}}",
+		"r: {<<: [{y: 0}, *a, {y: 8, q: 1}]}",
+		"r: {<<: *c}",
+		"r: {<<: *d, y: 0}",
+		"r: {<<: [*d, *a]}",
+		"r: {<<: *empty}",
+		"r: {<<: []}",
+		"r: {<<: [], <: 1}",
+		"r: [{<<: *a}, {<<: *b}, *d]",
+		"r: {!!merge <<: *a}",
+		"r: {!!merge \"<<\": *a}",
+		"r: {! <<: *a}",
+		"r: {\"<<\": *a}",
+		"r: {'<<': text}",
+		"r: {!!str <<: *a}",
+		"r: {k: <<}",
+		"<<: *a",
+		"<<: [*d, {top: 1}]\nx: 0",
+	} {
+		// Test both the first and a later document, since go-yaml checks the first one more strictly
+		data := []byte(mergeAnchors + in + "\n---" + mergeAnchors + in + "\n")
+		branches, err := (&Store{}).LoadPlainFile(data)
+		if !assert.Nil(t, err, in) {
+			continue
+		}
+		assert.Len(t, branches, 2)
+		decoder := yaml.NewDecoder(bytes.NewReader(data))
+		for _, branch := range branches {
+			expected := make(map[string]interface{})
+			assert.Nil(t, decoder.Decode(&expected), in)
+			assert.Equal(t, expected, treeToMap(t, branch), in)
+		}
+		assert.Equal(t, io.EOF, decoder.Decode(&map[string]interface{}{}))
+
+		// The emitted file must have the same content, and no merge keys
+		out, err := (&Store{}).EmitPlainFile(branches)
+		assert.Nil(t, err)
+		reloaded, err := (&Store{}).LoadPlainFile(out)
+		assert.Nil(t, err)
+		assert.Equal(t, branches, reloaded, in)
+	}
+}
+
+func TestMergeKeyInvalidValue(t *testing.T) {
+	for _, value := range []string{"text", "null", "1", "[1]", "[[*a]]", "*scalar", "*list", "[*list]", "[*a, *scalar]"} {
+		doc := "a: &a {x: 1}\nscalar: &scalar 1\nlist: &list [*a]\nr:\n  <<: " + value + "\n"
+		_, err := (&Store{}).LoadPlainFile([]byte(doc))
+		assert.EqualError(t, err, "yaml: map merge requires map or sequence of maps as the value", value)
+		_, err = (&Store{}).LoadPlainFile([]byte("first: 1\n---\n" + doc))
+		assert.EqualError(t, err, "Error unmarshaling input YAML: line 7: map merge requires map or sequence of maps as the value", value)
+	}
+}
+
+func TestMergeKeyOrderAndComments(t *testing.T) {
 	in := `base: &base
+    # about a
+    a: 1
+    # about b
+    b: 2
+    c: 3 # inline c
+    # end of base
+single:
+    first: 0
+    # merge
+    <<: *base # inline merge
+    # about own b
+    b: 4
+nothing:
+    # merge nothing
+    <<: *base
     a: 1
     b: 2
-other: &other
     c: 3
-single:
-    <<: *base
-    b: 4
-multiple:
-    <<: [*base, *other]
-literal:
-    "<<": text
 `
 	expected := `base:
+    # about a
+    a: 1
+    # about b
+    b: 2
+    c: 3 # inline c
+    # end of base
+single:
+    first: 0
+    # merge
+    # inline merge
+    # about a
+    a: 1
+    # merge
+    # inline merge
+    c: 3 # inline c
+    # about own b
+    b: 4
+nothing:
     a: 1
     b: 2
-other:
     c: 3
-single:
-    <<:
-        a: 1
-        b: 2
-    b: 4
-multiple:
-    <<:
-        - a: 1
-          b: 2
-        - c: 3
-literal:
-    "<<": text
 `
 	branches, err := (&Store{}).LoadPlainFile([]byte(in))
 	assert.Nil(t, err)
 	out, err := (&Store{}).EmitPlainFile(branches)
 	assert.Nil(t, err)
 	assert.Equal(t, expected, string(out))
+}
 
-	// The emitted document must have the same meaning as the original one
-	var before, after map[string]interface{}
-	assert.Nil(t, yaml.Unmarshal([]byte(in), &before))
-	assert.Nil(t, yaml.Unmarshal(out, &after))
-	assert.Equal(t, before, after)
+// Values from the same anchor must not share memory, since trees are encrypted in place
+func TestMergeKeyCopiesValues(t *testing.T) {
+	branches, err := (&Store{}).LoadPlainFile([]byte("a: &a {m: {k: 1}}\nb: {<<: *a}\nc: {<<: *a}\n"))
+	assert.Nil(t, err)
+	branches[0][1].Value.(sops.TreeBranch)[0].Value.(sops.TreeBranch)[0].Value = "changed"
+	assert.Equal(t, map[string]interface{}{
+		"a": map[string]interface{}{"m": map[string]interface{}{"k": 1}},
+		"b": map[string]interface{}{"m": map[string]interface{}{"k": "changed"}},
+		"c": map[string]interface{}{"m": map[string]interface{}{"k": 1}},
+	}, treeToMap(t, branches[0]))
+}
+
+// The MAC and the paths of the encrypted values were computed with "<<" as a regular key
+func TestMergeKeyEncryptedFileIsNotMerged(t *testing.T) {
+	for _, key := range []string{"<<", `"<<"`} {
+		tree, err := (&Store{}).LoadEncryptedFile([]byte("b:\n    " + key + `:
+        p: 1
+    p: 2
+sops:
+    mac: ""
+    lastmodified: "2026-01-01T00:00:00Z"
+    version: 3.13.3
+    age:
+        - recipient: age1
+          enc: x
+`))
+		assert.Nil(t, err)
+		assert.Equal(t, sops.TreeBranches{{{
+			Key: "b",
+			Value: sops.TreeBranch{
+				{Key: "<<", Value: sops.TreeBranch{{Key: "p", Value: 1}}},
+				{Key: "p", Value: 2},
+			},
+		}}}, tree.Branches)
+	}
 }

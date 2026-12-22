@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
 	"strings"
 
 	"github.com/getsops/sops/v3"
@@ -75,7 +76,7 @@ func (store Store) appendCommentToMapWithInline(comment string, branch sops.Tree
 	return branch
 }
 
-func (store Store) nodeToTreeValue(node *yaml.Node, commentsWereHandled bool) (interface{}, error) {
+func (store Store) nodeToTreeValue(node *yaml.Node, commentsWereHandled bool, resolveMerges bool) (interface{}, error) {
 	switch node.Kind {
 	case yaml.DocumentNode:
 		panic("documents should never be passed here")
@@ -88,7 +89,7 @@ func (store Store) nodeToTreeValue(node *yaml.Node, commentsWereHandled bool) (i
 		for _, item := range node.Content {
 			result = store.appendCommentToList(item.HeadComment, result)
 			result = store.appendInlineCommentToList(item.LineComment, result)
-			val, err := store.nodeToTreeValue(item, true)
+			val, err := store.nodeToTreeValue(item, true, resolveMerges)
 			if err != nil {
 				return nil, err
 			}
@@ -101,18 +102,133 @@ func (store Store) nodeToTreeValue(node *yaml.Node, commentsWereHandled bool) (i
 		return result, nil
 	case yaml.MappingNode:
 		branch := make(sops.TreeBranch, 0)
-		return store.appendYamlNodeToTreeBranch(node, branch, commentsWereHandled)
+		return store.appendYamlNodeToTreeBranch(node, branch, commentsWereHandled, resolveMerges)
 	case yaml.ScalarNode:
 		var result interface{}
 		node.Decode(&result)
 		return result, nil
 	case yaml.AliasNode:
-		return store.nodeToTreeValue(node.Alias, false)
+		return store.nodeToTreeValue(node.Alias, false, resolveMerges)
 	}
 	return nil, nil
 }
 
-func (store Store) appendYamlNodeToTreeBranch(node *yaml.Node, branch sops.TreeBranch, commentsWereHandled bool) (sops.TreeBranch, error) {
+// isMergeKey returns true if the mapping key is a YAML merge key (https://yaml.org/type/merge.html).
+// A quoted "<<" is a regular key.
+func isMergeKey(key *yaml.Node) bool {
+	return key.Kind == yaml.ScalarNode && key.Value == "<<" && key.ShortTag() == "!!merge"
+}
+
+// addKey adds key to keys. It returns false if the key was already there.
+func addKey(keys map[interface{}]bool, key interface{}) bool {
+	if key != nil && !reflect.TypeOf(key).Comparable() {
+		// Sequences and mappings cannot be used as keys of a Go map.
+		// SOPS rejects such keys later on, when it walks the tree.
+		return true
+	}
+	if keys[key] {
+		return false
+	}
+	keys[key] = true
+	return true
+}
+
+// explicitKeys returns all keys of a mapping, except merge keys.
+func explicitKeys(mapping *yaml.Node) map[interface{}]bool {
+	keys := make(map[interface{}]bool)
+	for i := 0; i < len(mapping.Content); i += 2 {
+		if key := mapping.Content[i]; !isMergeKey(key) {
+			var keyValue interface{}
+			key.Decode(&keyValue)
+			addKey(keys, keyValue)
+		}
+	}
+	return keys
+}
+
+// appendMergeToTreeBranch resolves a merge key: it appends the entries of the merged mapping(s)
+// to branch, except those whose key is in knownKeys. The appended keys are added to knownKeys.
+//
+// Comments can select which values are encrypted (see EncryptedCommentRegex and
+// UnencryptedCommentRegex), so every comment must apply to the same values as before merging.
+// Therefore comments on the merge key are repeated for every merged entry, and comments
+// that do not belong to a merged entry are dropped instead of moving on to the next key.
+func (store Store) appendMergeToTreeBranch(key *yaml.Node, value *yaml.Node, branch sops.TreeBranch, knownKeys map[interface{}]bool) (sops.TreeBranch, error) {
+	invalidValue := fmt.Errorf("line %d: map merge requires map or sequence of maps as the value", value.Line)
+	if value.Kind == yaml.AliasNode && value.Alias.Kind != yaml.MappingNode {
+		return nil, invalidValue
+	}
+
+	branch = store.appendCommentToMap(key.HeadComment, branch)
+	branch = store.appendCommentToMap(key.LineComment, branch)
+	handleValueComments := value.Kind == yaml.AliasNode
+	if handleValueComments {
+		branch = store.appendCommentToMap(value.HeadComment, branch)
+		branch = store.appendInlineCommentToMap(value.LineComment, branch)
+	}
+	// Take all comments that apply to the merge key out of the branch. This includes
+	// comments that go-yaml considers to be foot comments of the previous key.
+	end := len(branch)
+	for end > 0 {
+		if _, ok := branch[end-1].Key.(sops.Comment); !ok {
+			break
+		}
+		end--
+	}
+	// Entries can have an inline comment of their own, so do not repeat these comments as inline ones.
+	var keyComments sops.TreeBranch
+	for _, item := range branch[end:] {
+		keyComments = append(keyComments, sops.TreeItem{Key: sops.Comment{Value: item.Key.(sops.Comment).Value}})
+	}
+	branch = branch[:end]
+
+	merged, err := store.nodeToTreeValue(value, handleValueComments, true)
+	if err != nil {
+		return nil, err
+	}
+	var sources []interface{}
+	switch merged := merged.(type) {
+	case sops.TreeBranch:
+		sources = []interface{}{merged}
+	case []interface{}:
+		sources = merged
+	default:
+		return nil, invalidValue
+	}
+
+	var sourceComments sops.TreeBranch
+	for _, source := range sources {
+		switch source := source.(type) {
+		case sops.Comment:
+			sourceComments = append(sourceComments, sops.TreeItem{Key: sops.Comment{Value: source.Value}})
+		case sops.TreeBranch:
+			var entryComments sops.TreeBranch
+			for _, entry := range source {
+				if _, ok := entry.Key.(sops.Comment); ok {
+					entryComments = append(entryComments, entry)
+					continue
+				}
+				if addKey(knownKeys, entry.Key) {
+					branch = append(branch, keyComments...)
+					branch = append(branch, sourceComments...)
+					branch = append(branch, entryComments...)
+					branch = append(branch, entry)
+				}
+				entryComments = nil
+			}
+			sourceComments = nil
+		default:
+			return nil, invalidValue
+		}
+	}
+
+	if handleValueComments {
+		branch = store.appendCommentToMap(value.FootComment, branch)
+	}
+	return store.appendCommentToMap(key.FootComment, branch), nil
+}
+
+func (store Store) appendYamlNodeToTreeBranch(node *yaml.Node, branch sops.TreeBranch, commentsWereHandled bool, resolveMerges bool) (sops.TreeBranch, error) {
 	var err error
 	if !commentsWereHandled {
 		branch = store.appendCommentToMap(node.HeadComment, branch)
@@ -121,7 +237,7 @@ func (store Store) appendYamlNodeToTreeBranch(node *yaml.Node, branch sops.TreeB
 	switch node.Kind {
 	case yaml.DocumentNode:
 		for _, item := range node.Content {
-			branch, err = store.appendYamlNodeToTreeBranch(item, branch, false)
+			branch, err = store.appendYamlNodeToTreeBranch(item, branch, false, resolveMerges)
 			if err != nil {
 				return nil, err
 			}
@@ -129,9 +245,20 @@ func (store Store) appendYamlNodeToTreeBranch(node *yaml.Node, branch sops.TreeB
 	case yaml.SequenceNode:
 		return nil, fmt.Errorf("YAML documents that are sequences are not supported")
 	case yaml.MappingNode:
+		var knownKeys map[interface{}]bool
+		if resolveMerges {
+			knownKeys = explicitKeys(node)
+		}
 		for i := 0; i < len(node.Content); i += 2 {
 			key := node.Content[i]
 			value := node.Content[i+1]
+			if resolveMerges && isMergeKey(key) {
+				branch, err = store.appendMergeToTreeBranch(key, value, branch, knownKeys)
+				if err != nil {
+					return nil, err
+				}
+				continue
+			}
 			branch = store.appendCommentToMap(key.HeadComment, branch)
 			branch = store.appendCommentToMap(key.LineComment, branch)
 			handleValueComments := value.Kind == yaml.ScalarNode || value.Kind == yaml.AliasNode
@@ -141,7 +268,7 @@ func (store Store) appendYamlNodeToTreeBranch(node *yaml.Node, branch sops.TreeB
 			}
 			var keyValue interface{}
 			key.Decode(&keyValue)
-			valueTV, err := store.nodeToTreeValue(value, handleValueComments)
+			valueTV, err := store.nodeToTreeValue(value, handleValueComments, resolveMerges)
 			if err != nil {
 				return nil, err
 			}
@@ -161,7 +288,7 @@ func (store Store) appendYamlNodeToTreeBranch(node *yaml.Node, branch sops.TreeB
 		}
 		return nil, fmt.Errorf("YAML documents that are values are not supported")
 	case yaml.AliasNode:
-		branch, err = store.appendYamlNodeToTreeBranch(node.Alias, branch, false)
+		branch, err = store.appendYamlNodeToTreeBranch(node.Alias, branch, false, resolveMerges)
 		if err != nil {
 			// This should never happen since node.Alias was already successfully decoded before
 			return nil, err
@@ -173,9 +300,9 @@ func (store Store) appendYamlNodeToTreeBranch(node *yaml.Node, branch sops.TreeB
 	return branch, nil
 }
 
-func (store Store) yamlDocumentNodeToTreeBranch(in yaml.Node) (sops.TreeBranch, error) {
+func (store Store) yamlDocumentNodeToTreeBranch(in yaml.Node, resolveMerges bool) (sops.TreeBranch, error) {
 	branch := make(sops.TreeBranch, 0)
-	return store.appendYamlNodeToTreeBranch(&in, branch, false)
+	return store.appendYamlNodeToTreeBranch(&in, branch, false, resolveMerges)
 }
 
 func (store *Store) addCommentsHead(node *yaml.Node, comments []string) []string {
@@ -212,28 +339,6 @@ func (store *Store) addCommentsLine(node *yaml.Node, comments []string) []string
 		}
 	}
 	return nil
-}
-
-// isMergeValue returns true if the value can be used with the YAML merge key "<<",
-// that is, if it is a mapping or a non-empty sequence of mappings.
-func isMergeValue(value interface{}) bool {
-	switch value := value.(type) {
-	case sops.TreeBranch:
-		return true
-	case []interface{}:
-		hasMapping := false
-		for _, item := range value {
-			switch item.(type) {
-			case sops.TreeBranch:
-				hasMapping = true
-			case sops.Comment:
-			default:
-				return false
-			}
-		}
-		return hasMapping
-	}
-	return false
 }
 
 func (store *Store) treeValueToNode(in interface{}) *yaml.Node {
@@ -304,13 +409,7 @@ func (store *Store) appendTreeBranch(branch sops.TreeBranch, mapping *yaml.Node)
 				beginning = false
 			}
 			var keyNode = &yaml.Node{}
-			if item.Key == "<<" && isMergeValue(item.Value) {
-				// Encode() would quote the key, which turns the merge key into a regular key
-				keyNode.Kind = yaml.ScalarNode
-				keyNode.Value = "<<"
-			} else {
-				keyNode.Encode(item.Key)
-			}
+			keyNode.Encode(item.Key)
 			headComments = store.addCommentsHead(keyNode, headComments)
 			valueNode := store.treeValueToNode(item.Value)
 			inlineComments = store.addCommentsLine(valueNode, inlineComments)
@@ -330,7 +429,10 @@ func (store *Store) appendTreeBranch(branch sops.TreeBranch, mapping *yaml.Node)
 // LoadEncryptedFile loads the contents of an encrypted yaml file onto a
 // sops.Tree runtime object
 func (store *Store) LoadEncryptedFile(in []byte) (sops.Tree, error) {
-	branches, err := store.LoadPlainFile(in)
+	// Merge keys must not be resolved here. The path of a value is authenticated when the value
+	// is decrypted, and the MAC covers all values in the order of the file. Both were computed
+	// for the file as it is, so resolving a merge key would make decryption fail.
+	branches, err := store.loadFile(in, false)
 	if err != nil {
 		return sops.Tree{}, err
 	}
@@ -347,8 +449,12 @@ func (store *Store) LoadEncryptedFile(in []byte) (sops.Tree, error) {
 }
 
 // LoadPlainFile loads the contents of a plaintext yaml file onto a
-// sops.Tree runtime object
+// sops.Tree runtime object. YAML merge keys are resolved.
 func (store *Store) LoadPlainFile(in []byte) (sops.TreeBranches, error) {
+	return store.loadFile(in, true)
+}
+
+func (store *Store) loadFile(in []byte, resolveMerges bool) (sops.TreeBranches, error) {
 	var branches sops.TreeBranches
 	if len(in) > 0 {
 		// This is needed to make the yaml-decoder check for uniqueness of keys
@@ -368,7 +474,7 @@ func (store *Store) LoadPlainFile(in []byte) (sops.TreeBranches, error) {
 			return nil, fmt.Errorf("Error unmarshaling input YAML: %s", err)
 		}
 
-		branch, err := store.yamlDocumentNodeToTreeBranch(data)
+		branch, err := store.yamlDocumentNodeToTreeBranch(data, resolveMerges)
 		if err != nil {
 			return nil, fmt.Errorf("Error unmarshaling input YAML: %s", err)
 		}
