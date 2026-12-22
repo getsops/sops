@@ -214,6 +214,28 @@ func (store *Store) addCommentsLine(node *yaml.Node, comments []string) []string
 	return nil
 }
 
+// isMergeValue returns true if the value can be used with the YAML merge key "<<",
+// that is, if it is a mapping or a non-empty sequence of mappings.
+func isMergeValue(value interface{}) bool {
+	switch value := value.(type) {
+	case sops.TreeBranch:
+		return true
+	case []interface{}:
+		hasMapping := false
+		for _, item := range value {
+			switch item.(type) {
+			case sops.TreeBranch:
+				hasMapping = true
+			case sops.Comment:
+			default:
+				return false
+			}
+		}
+		return hasMapping
+	}
+	return false
+}
+
 func (store *Store) treeValueToNode(in interface{}) *yaml.Node {
 	switch in := in.(type) {
 	case sops.TreeBranch:
@@ -282,7 +304,13 @@ func (store *Store) appendTreeBranch(branch sops.TreeBranch, mapping *yaml.Node)
 				beginning = false
 			}
 			var keyNode = &yaml.Node{}
-			keyNode.Encode(item.Key)
+			if item.Key == "<<" && isMergeValue(item.Value) {
+				// Encode() would quote the key, which turns the merge key into a regular key
+				keyNode.Kind = yaml.ScalarNode
+				keyNode.Value = "<<"
+			} else {
+				keyNode.Encode(item.Key)
+			}
 			headComments = store.addCommentsHead(keyNode, headComments)
 			valueNode := store.treeValueToNode(item.Value)
 			inlineComments = store.addCommentsLine(valueNode, inlineComments)

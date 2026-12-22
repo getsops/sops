@@ -6,6 +6,7 @@ import (
 	"github.com/getsops/sops/v3"
 	"github.com/getsops/sops/v3/config"
 	"github.com/stretchr/testify/assert"
+	"go.yaml.in/yaml/v3"
 )
 
 var PLAIN = []byte(`---
@@ -476,4 +477,49 @@ rootunique:
 	assert.NotNil(t, err)
 	assert.Equal(t, `yaml: unmarshal errors:
   line 3: mapping key "hello" already defined at line 2`, err.Error())
+}
+
+func TestMergeKey(t *testing.T) {
+	in := `base: &base
+    a: 1
+    b: 2
+other: &other
+    c: 3
+single:
+    <<: *base
+    b: 4
+multiple:
+    <<: [*base, *other]
+literal:
+    "<<": text
+`
+	expected := `base:
+    a: 1
+    b: 2
+other:
+    c: 3
+single:
+    <<:
+        a: 1
+        b: 2
+    b: 4
+multiple:
+    <<:
+        - a: 1
+          b: 2
+        - c: 3
+literal:
+    "<<": text
+`
+	branches, err := (&Store{}).LoadPlainFile([]byte(in))
+	assert.Nil(t, err)
+	out, err := (&Store{}).EmitPlainFile(branches)
+	assert.Nil(t, err)
+	assert.Equal(t, expected, string(out))
+
+	// The emitted document must have the same meaning as the original one
+	var before, after map[string]interface{}
+	assert.Nil(t, yaml.Unmarshal([]byte(in), &before))
+	assert.Nil(t, yaml.Unmarshal(out, &after))
+	assert.Equal(t, before, after)
 }
