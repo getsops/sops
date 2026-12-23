@@ -559,3 +559,170 @@ i: &i [*h,*h,*h,*h,*h,*h,*h,*h,*h,*h]
 	assert.NotNil(t, err)
 	assert.Equal(t, "Error unmarshaling input YAML: Document contains excessive aliasing.", err.Error())
 }
+
+func TestBadMergeKey(t *testing.T) {
+	data := `
+foo:
+  <<: foo
+`
+	s := new(Store)
+	_, err := s.LoadPlainFile([]byte(data))
+	assert.NotNil(t, err)
+	assert.Equal(t, "yaml: line 3: map merge requires map or sequence of maps as the value", err.Error())
+
+	data = `
+foo:
+  <<: [foo]
+`
+	_, err = s.LoadPlainFile([]byte(data))
+	assert.NotNil(t, err)
+	assert.Equal(t, "yaml: line 3: map merge requires map or sequence of maps as the value", err.Error())
+
+	data = `
+foo: bar
+---
+foo:
+  <<: foo
+`
+	_, err = s.LoadPlainFile([]byte(data))
+	assert.NotNil(t, err)
+	assert.Equal(t, "Error unmarshaling input YAML: map merge requires map or sequence of maps as the value, got string", err.Error())
+
+	data = `
+foo: bar
+---
+foo:
+  <<: [1.0]
+`
+	_, err = s.LoadPlainFile([]byte(data))
+	assert.NotNil(t, err)
+	assert.Equal(t, "Error unmarshaling input YAML: map merge requires map or sequence of maps as the value, got float64 in sequence", err.Error())
+
+	data = `
+foo: bar
+---
+foo:
+  <<: [1.0]
+  <<: foo
+`
+	_, err = s.LoadPlainFile([]byte(data))
+	assert.NotNil(t, err)
+	assert.Equal(t, "Error unmarshaling input YAML: merge mapping key already defined", err.Error())
+}
+
+func TestMergeKey(t *testing.T) {
+	data := `
+foo: &foo
+  # start
+  x: 1  # foo
+  # before
+  <<: {x: 2, y: 3}
+  # after
+  z: 4  # bar
+bar: &bar
+  # start
+  x: 1
+  # before
+  <<: [{x: 2, y: 3}, {x: 4, y: 5, z: 6, a: 7}]
+  # after
+  z: 4
+baz:
+  <<: [*foo, *bar]
+`
+	s := new(Store)
+	branches, err := s.LoadPlainFile([]byte(data))
+	assert.Nil(t, err)
+	assert.Equal(t, len(branches), 1)
+	assert.Equal(t, branches[0], sops.TreeBranch{
+		sops.TreeItem{
+			Key: "foo",
+			Value: sops.TreeBranch{
+				sops.TreeItem{
+					Key:   sops.Comment{Value: " start"},
+					Value: nil,
+				},
+				sops.TreeItem{
+					Key:   sops.Comment{Value: " foo", Inline: true},
+					Value: nil,
+				},
+				sops.TreeItem{Key: "x", Value: 1},
+				sops.TreeItem{
+					Key:   sops.Comment{Value: " before"},
+					Value: nil,
+				},
+				sops.TreeItem{Key: "y", Value: 3},
+				sops.TreeItem{
+					Key:   sops.Comment{Value: " after"},
+					Value: nil,
+				},
+				sops.TreeItem{
+					Key:   sops.Comment{Value: " bar", Inline: true},
+					Value: nil,
+				},
+				sops.TreeItem{Key: "z", Value: 4},
+			},
+		},
+		sops.TreeItem{
+			Key: "bar",
+			Value: sops.TreeBranch{
+				sops.TreeItem{
+					Key:   sops.Comment{Value: " start"},
+					Value: nil,
+				},
+				sops.TreeItem{Key: "x", Value: 1},
+				sops.TreeItem{
+					Key:   sops.Comment{Value: " before"},
+					Value: nil,
+				},
+				sops.TreeItem{Key: "y", Value: 3},
+				sops.TreeItem{Key: "a", Value: 7},
+				sops.TreeItem{
+					Key:   sops.Comment{Value: " after"},
+					Value: nil,
+				},
+				sops.TreeItem{Key: "z", Value: 4},
+			},
+		},
+		sops.TreeItem{
+			Key: "baz",
+			Value: sops.TreeBranch{
+				sops.TreeItem{
+					Key:   sops.Comment{Value: " start"},
+					Value: nil,
+				},
+				sops.TreeItem{
+					Key:   sops.Comment{Value: " foo", Inline: true},
+					Value: nil,
+				},
+				sops.TreeItem{Key: "x", Value: 1},
+				sops.TreeItem{
+					Key:   sops.Comment{Value: " before"},
+					Value: nil,
+				},
+				sops.TreeItem{Key: "y", Value: 3},
+				sops.TreeItem{
+					Key:   sops.Comment{Value: " after"},
+					Value: nil,
+				},
+				sops.TreeItem{
+					Key:   sops.Comment{Value: " bar", Inline: true},
+					Value: nil,
+				},
+				sops.TreeItem{Key: "z", Value: 4},
+				sops.TreeItem{
+					Key:   sops.Comment{Value: " start"},
+					Value: nil,
+				},
+				sops.TreeItem{
+					Key:   sops.Comment{Value: " before"},
+					Value: nil,
+				},
+				sops.TreeItem{Key: "a", Value: 7},
+				sops.TreeItem{
+					Key:   sops.Comment{Value: " after"},
+					Value: nil,
+				},
+			},
+		},
+	})
+}
