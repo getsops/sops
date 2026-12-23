@@ -240,16 +240,6 @@ func (store *Store) addCommentsLine(node *yaml.Node, comments []string) []string
 
 // scalarToNode converts a scalar value or a key to a YAML node.
 func scalarToNode(in interface{}) (*yaml.Node, error) {
-	if s, ok := in.(string); ok && strings.HasPrefix(s, "\t") && strings.Contains(s, "\n") {
-		// The YAML library writes multi-line strings as block scalars, but cannot
-		// read a block scalar back whose first line starts with a tab.
-		return &yaml.Node{
-			Kind:  yaml.ScalarNode,
-			Tag:   "!!str",
-			Value: s,
-			Style: yaml.DoubleQuotedStyle,
-		}, nil
-	}
 	node := &yaml.Node{}
 	if err := node.Encode(in); err != nil {
 		return nil, err
