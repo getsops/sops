@@ -335,11 +335,17 @@ prometheus-node-exporter:
 		},
 		{
 			name: "multiline string with leading tab",
-			input: `value: "\tfoo\n\tbar\n"
+			input: `value: |4
+    	foo
+    	bar
 list:
-    - "\tfoo\n\tbar\n"
+    - |2
+      	foo
+      	bar
     - baz
-? "\tfoo\n\tbar\n"
+? |4
+    	foo
+    	bar
 : key
 `,
 			expectedBranches: &sops.TreeBranches{
@@ -533,7 +539,10 @@ key1_a: value
 		{
 			name:           "multiline string with leading tab",
 			input:          "\tfoo\n\tbar\n",
-			expectedOutput: "\"\\tfoo\\n\\tbar\\n\"\n",
+			expectedOutput: `|4
+    	foo
+    	bar
+`,
 		},
 	}
 
