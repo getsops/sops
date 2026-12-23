@@ -50,7 +50,9 @@ _cli_bash_autocomplete() {
     if [[ "$cur" == "-"* ]]; then
       opts=$( ${COMP_WORDS[@]:0:$COMP_CWORD} ${cur} --generate-bash-completion )
     elif [[ "$prev" == "-"* ]]; then
-      # Same as in the zsh script: no reply falls back to file names.
+      # urfave/cli takes a word starting with "-" right before
+      # --generate-bash-completion for a flag being typed and prints flag names,
+      # so after a flag go straight to file names.
       return 0
     else
       opts=$( ${COMP_WORDS[@]:0:$COMP_CWORD} --generate-bash-completion )
