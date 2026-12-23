@@ -18,6 +18,8 @@ _cli_zsh_autocomplete() {
     # --generate-bash-completion for a flag being typed and prints flag names,
     # so after a flag go straight to file names.
     opts=("${(@f)$(_CLI_ZSH_AUTOCOMPLETE_HACK=1 ${words[@]:0:#words[@]-1} --generate-bash-completion)}")
+  else
+    opts=()
   fi
 
   if [[ "${opts[1]}" != "" ]]; then
