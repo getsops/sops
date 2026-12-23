@@ -3,6 +3,7 @@ package main // import "github.com/getsops/sops/v3/cmd/sops"
 import (
 	"context"
 	encodingjson "encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -59,6 +60,14 @@ func init() {
 	log = logging.NewLogger("CMD")
 }
 
+func concatFlags(slicesOfFlags ...[]cli.Flag) []cli.Flag {
+	var result []cli.Flag
+	for _, flags := range slicesOfFlags {
+		result = append(result, flags...)
+	}
+	return result
+}
+
 func warnMoreThanOnePositionalArgument(c *cli.Context) {
 	if c.NArg() > 1 {
 		log.Warn("More than one positional argument provided. Only the first one will be used!")
@@ -86,6 +95,22 @@ func warnGlobalFlagsShadowedBySubcommand(c *cli.Context) {
 	}
 }
 
+func checkFileFlags(noClobber bool, outputMode string, inplace bool, hasOutput bool) error {
+	if outputMode != "" && outputMode != common.OutputModeDefault && outputMode != common.OutputModeOwnerCreate && outputMode != common.OutputModeOwnerAlways {
+		return fmt.Errorf("--output-mode must be set to '%s', '%s', or '%s' (without the quotes), got %q", common.OutputModeDefault, common.OutputModeOwnerCreate, common.OutputModeOwnerAlways, outputMode)
+	}
+	if inplace && noClobber {
+		return errors.New("--no-clobber cannot be used with --in-place")
+	}
+	if !hasOutput && !inplace && noClobber {
+		return errors.New("--no-clobber cannot be used when writing to stdout")
+	}
+	if !hasOutput && !inplace && outputMode != "" {
+		return errors.New("--output-mode cannot be used when writing to stdout")
+	}
+	return nil
+}
+
 func main() {
 	cli.VersionPrinter = version.PrintVersion
 	app := cli.NewApp()
@@ -107,6 +132,17 @@ func main() {
 			Name:  "accept-unencrypted-comments",
 			Usage: "Whether to accept unencrypted comments in SOPS encrypted files. Unencrypted comments should only be present if the file was edited after encryption, or when encrypted was performed by a legacy SOPS (2.x or 1.x) version. (defeault: true. set to false to disable)",
 		},
+	}
+	outputMode := cli.StringFlag{
+		Name:  "output-mode",
+		Usage: fmt.Sprintf("File permissions to use for written files. Use '%s' for keeping the permissions on existing files and using umask for new files. Use '%s' to limit access to the current user for new files. Use '%s' to limit access to the current user for new and existing files. The current default is '%s'.", common.OutputModeDefault, common.OutputModeOwnerCreate, common.OutputModeOwnerAlways, common.DefaultOutputMode),
+	}
+	outputFileFlags := []cli.Flag{
+		cli.BoolFlag{
+			Name:  "no-clobber",
+			Usage: "Fail instead of overwriting files that already exist",
+		},
+		outputMode,
 	}
 	app.Name = "sops"
 	app.Usage = "sops - encrypted file editor with AWS KMS, GCP KMS, HuaweiCloud KMS, Azure Key Vault, age, and GPG support"
@@ -206,7 +242,7 @@ func main() {
 			Name:      "exec-env",
 			Usage:     "execute a command with decrypted values inserted into the environment",
 			ArgsUsage: "[file to decrypt] [command to run]",
-			Flags: append([]cli.Flag{
+			Flags: concatFlags([]cli.Flag{
 				cli.BoolFlag{
 					Name:  "background",
 					Usage: "background the process and don't wait for it to complete (DEPRECATED)",
@@ -228,7 +264,7 @@ func main() {
 					Usage:  "comma separated list of decryption key types",
 					EnvVar: "SOPS_DECRYPTION_ORDER",
 				},
-			}, append(keyserviceFlags, acceptUnencryptedCommentsFlags...)...),
+			}, keyserviceFlags, acceptUnencryptedCommentsFlags),
 			Action: func(c *cli.Context) error {
 				warnGlobalFlagsShadowedBySubcommand(c)
 				if c.NArg() != 2 {
@@ -314,7 +350,7 @@ func main() {
 			Name:      "exec-file",
 			Usage:     "execute a command with the decrypted contents as a temporary file",
 			ArgsUsage: "[file to decrypt] [command to run]",
-			Flags: append([]cli.Flag{
+			Flags: concatFlags([]cli.Flag{
 				cli.BoolFlag{
 					Name:  "background",
 					Usage: "background the process and don't wait for it to complete (DEPRECATED)",
@@ -344,7 +380,7 @@ func main() {
 					Usage:  "comma separated list of decryption key types",
 					EnvVar: "SOPS_DECRYPTION_ORDER",
 				},
-			}, append(keyserviceFlags, acceptUnencryptedCommentsFlags...)...),
+			}, keyserviceFlags, acceptUnencryptedCommentsFlags),
 			Action: func(c *cli.Context) error {
 				warnGlobalFlagsShadowedBySubcommand(c)
 				if c.NArg() != 2 {
@@ -407,7 +443,7 @@ func main() {
 			Name:      "publish",
 			Usage:     "Publish sops file or directory to a configured destination",
 			ArgsUsage: `file`,
-			Flags: append([]cli.Flag{
+			Flags: concatFlags([]cli.Flag{
 				cli.BoolFlag{
 					Name:  "yes, y",
 					Usage: `pre-approve all changes and run non-interactively`,
@@ -429,7 +465,7 @@ func main() {
 					Usage:  "comma separated list of decryption key types",
 					EnvVar: "SOPS_DECRYPTION_ORDER",
 				},
-			}, append(keyserviceFlags, acceptUnencryptedCommentsFlags...)...),
+			}, keyserviceFlags, acceptUnencryptedCommentsFlags),
 			Action: func(c *cli.Context) error {
 				warnGlobalFlagsShadowedBySubcommand(c)
 				if c.Bool("verbose") || c.GlobalBool("verbose") {
@@ -585,7 +621,7 @@ func main() {
 				{
 					Name:  "add",
 					Usage: "add a new group to a SOPS file",
-					Flags: append([]cli.Flag{
+					Flags: concatFlags([]cli.Flag{
 						cli.StringFlag{
 							Name:  "file, f",
 							Usage: "the file to add the group to",
@@ -634,9 +670,14 @@ func main() {
 							Name:  "encryption-context",
 							Usage: "comma separated list of KMS encryption context key:value pairs",
 						},
-					}, keyserviceFlags...),
+						outputMode,
+					}, keyserviceFlags),
 					Action: func(c *cli.Context) error {
 						warnGlobalFlagsShadowedBySubcommand(c)
+						err := checkFileFlags(false, c.String("output-mode"), c.Bool("in-place"), false)
+						if err != nil {
+							return toExitError(err)
+						}
 						pgpFps := c.StringSlice("pgp")
 						kmsArns := c.StringSlice("kms")
 						gcpKmses := c.StringSlice("gcp-kms")
@@ -698,13 +739,14 @@ func main() {
 							Group:          group,
 							GroupThreshold: c.Int("shamir-secret-sharing-threshold"),
 							KeyServices:    keyservices(c),
+							OutputMode:     c.String("output-mode"),
 						})
 					},
 				},
 				{
 					Name:  "delete",
 					Usage: "delete a key group from a SOPS file",
-					Flags: append([]cli.Flag{
+					Flags: concatFlags([]cli.Flag{
 						cli.StringFlag{
 							Name:  "file, f",
 							Usage: "the file to add the group to",
@@ -717,11 +759,16 @@ func main() {
 							Name:  "shamir-secret-sharing-threshold",
 							Usage: "the number of master keys required to retrieve the data key with shamir",
 						},
-					}, keyserviceFlags...),
+						outputMode,
+					}, keyserviceFlags),
 					ArgsUsage: `[index]`,
 
 					Action: func(c *cli.Context) error {
 						warnGlobalFlagsShadowedBySubcommand(c)
+						err := checkFileFlags(false, c.String("output-mode"), c.Bool("in-place"), false)
+						if err != nil {
+							return toExitError(err)
+						}
 						if c.NArg() != 1 {
 							return common.NewExitError(fmt.Errorf("error: exactly one positional argument (index) required"), codes.ErrorGeneric)
 						}
@@ -746,6 +793,7 @@ func main() {
 							Group:          uint(group),
 							GroupThreshold: c.Int("shamir-secret-sharing-threshold"),
 							KeyServices:    keyservices(c),
+							OutputMode:     c.String("output-mode"),
 						})
 					},
 				},
@@ -755,7 +803,7 @@ func main() {
 			Name:      "updatekeys",
 			Usage:     "update the keys of SOPS files using the config file",
 			ArgsUsage: `file`,
-			Flags: append([]cli.Flag{
+			Flags: concatFlags([]cli.Flag{
 				cli.BoolFlag{
 					Name:  "yes, y",
 					Usage: `pre-approve all changes and run non-interactively`,
@@ -768,10 +816,14 @@ func main() {
 					Name:  "input-type",
 					Usage: "currently ini, json, yaml, dotenv and binary are supported. If not set, sops will use the file's extension to determine the type",
 				},
-			}, keyserviceFlags...),
+				outputMode,
+			}, keyserviceFlags),
 			Action: func(c *cli.Context) error {
 				warnGlobalFlagsShadowedBySubcommand(c)
-				var err error
+				err := checkFileFlags(false, c.String("output-mode"), false, true)
+				if err != nil {
+					return toExitError(err)
+				}
 				var configPath string
 				if c.GlobalString("config") != "" {
 					configPath = c.GlobalString("config")
@@ -794,6 +846,7 @@ func main() {
 						EnsureConfigOrder: c.Bool("ensure-config-order"),
 						ConfigPath:        configPath,
 						InputType:         c.String("input-type"),
+						OutputMode:        c.String("output-mode"),
 					})
 
 					if c.NArg() == 1 {
@@ -822,7 +875,7 @@ func main() {
 			Name:      "decrypt",
 			Usage:     "decrypt a file, and output the results to stdout. If no filename is provided, stdin will be used.",
 			ArgsUsage: `[file]`,
-			Flags: append([]cli.Flag{
+			Flags: concatFlags([]cli.Flag{
 				cli.BoolFlag{
 					Name:  "in-place, i",
 					Usage: "write output back to the same file instead of stdout",
@@ -856,11 +909,15 @@ func main() {
 					Usage:  "comma separated list of decryption key types",
 					EnvVar: "SOPS_DECRYPTION_ORDER",
 				},
-			}, append(keyserviceFlags, acceptUnencryptedCommentsFlags...)...),
+			}, keyserviceFlags, acceptUnencryptedCommentsFlags, outputFileFlags),
 			Action: func(c *cli.Context) error {
 				warnGlobalFlagsShadowedBySubcommand(c)
 				if c.GlobalBool("verbose") {
 					logging.SetLevel(logrus.DebugLevel)
+				}
+				err := checkFileFlags(c.Bool("no-clobber"), c.String("output-mode"), c.Bool("in-place"), c.String("output") != "")
+				if err != nil {
+					return toExitError(err)
 				}
 				readFromStdin := c.NArg() == 0
 				if readFromStdin && c.Bool("in-place") {
@@ -871,7 +928,6 @@ func main() {
 					return common.NewExitError("Error: cannot operate on both --output and --in-place", codes.ErrorConflictingParameters)
 				}
 				var fileName string
-				var err error
 				if !readFromStdin {
 					fileName, err = filepath.Abs(c.Args()[0])
 					if err != nil {
@@ -930,12 +986,7 @@ func main() {
 				// We open the file *after* the operations on the tree have been
 				// executed to avoid truncating it when there's errors
 				if c.Bool("in-place") {
-					file, err := os.Create(fileName)
-					if err != nil {
-						return common.NewExitError(fmt.Sprintf("Could not open in-place file for writing: %s", err), codes.CouldNotWriteOutputFile)
-					}
-					defer file.Close()
-					_, err = file.Write(output)
+					err = common.WriteFileInplace(fileName, output, c.String("output-mode"))
 					if err != nil {
 						return toExitError(err)
 					}
@@ -943,16 +994,7 @@ func main() {
 					return nil
 				}
 
-				outputFile := os.Stdout
-				if c.String("output") != "" {
-					file, err := os.Create(c.String("output"))
-					if err != nil {
-						return common.NewExitError(fmt.Sprintf("Could not open output file for writing: %s", err), codes.CouldNotWriteOutputFile)
-					}
-					defer file.Close()
-					outputFile = file
-				}
-				_, err = outputFile.Write(output)
+				err = common.WriteFileOrStdout(c.String("output"), output, c.Bool("no-clobber"), c.String("output-mode"))
 				return toExitError(err)
 			},
 		},
@@ -960,7 +1002,7 @@ func main() {
 			Name:      "encrypt",
 			Usage:     "encrypt a file, and output the results to stdout. If no filename is provided, stdin will be used.",
 			ArgsUsage: `[file]`,
-			Flags: append([]cli.Flag{
+			Flags: concatFlags([]cli.Flag{
 				cli.BoolFlag{
 					Name:  "in-place, i",
 					Usage: "write output back to the same file instead of stdout",
@@ -1052,11 +1094,15 @@ func main() {
 					Name:  "filename-override",
 					Usage: "Use this filename instead of the provided argument for loading configuration, and for determining input type and output type. Required when reading from stdin.",
 				},
-			}, keyserviceFlags...),
+			}, keyserviceFlags, outputFileFlags),
 			Action: func(c *cli.Context) error {
 				warnGlobalFlagsShadowedBySubcommand(c)
 				if c.GlobalBool("verbose") {
 					logging.SetLevel(logrus.DebugLevel)
+				}
+				err := checkFileFlags(c.Bool("no-clobber"), c.String("output-mode"), c.Bool("in-place"), c.String("output") != "")
+				if err != nil {
+					return toExitError(err)
 				}
 				readFromStdin := c.NArg() == 0
 				if readFromStdin {
@@ -1072,7 +1118,6 @@ func main() {
 					return common.NewExitError("Error: cannot operate on both --output and --in-place", codes.ErrorConflictingParameters)
 				}
 				var fileName string
-				var err error
 				if !readFromStdin {
 					fileName, err = filepath.Abs(c.Args()[0])
 					if err != nil {
@@ -1123,12 +1168,7 @@ func main() {
 				// We open the file *after* the operations on the tree have been
 				// executed to avoid truncating it when there's errors
 				if c.Bool("in-place") {
-					file, err := os.Create(fileName)
-					if err != nil {
-						return common.NewExitError(fmt.Sprintf("Could not open in-place file for writing: %s", err), codes.CouldNotWriteOutputFile)
-					}
-					defer file.Close()
-					_, err = file.Write(output)
+					err = common.WriteFileInplace(fileName, output, c.String("output-mode"))
 					if err != nil {
 						return toExitError(err)
 					}
@@ -1136,16 +1176,7 @@ func main() {
 					return nil
 				}
 
-				outputFile := os.Stdout
-				if c.String("output") != "" {
-					file, err := os.Create(c.String("output"))
-					if err != nil {
-						return common.NewExitError(fmt.Sprintf("Could not open output file for writing: %s", err), codes.CouldNotWriteOutputFile)
-					}
-					defer file.Close()
-					outputFile = file
-				}
-				_, err = outputFile.Write(output)
+				err = common.WriteFileOrStdout(c.String("output"), output, c.Bool("no-clobber"), c.String("output-mode"))
 				return toExitError(err)
 			},
 		},
@@ -1153,7 +1184,7 @@ func main() {
 			Name:      "rotate",
 			Usage:     "generate a new data encryption key and reencrypt all values with the new key",
 			ArgsUsage: `file`,
-			Flags: append([]cli.Flag{
+			Flags: concatFlags([]cli.Flag{
 				cli.BoolFlag{
 					Name:  "in-place, i",
 					Usage: "write output back to the same file instead of stdout",
@@ -1239,11 +1270,15 @@ func main() {
 					Usage:  "comma separated list of decryption key types",
 					EnvVar: "SOPS_DECRYPTION_ORDER",
 				},
-			}, append(keyserviceFlags, acceptUnencryptedCommentsFlags...)...),
+			}, keyserviceFlags, acceptUnencryptedCommentsFlags, outputFileFlags),
 			Action: func(c *cli.Context) error {
 				warnGlobalFlagsShadowedBySubcommand(c)
 				if c.GlobalBool("verbose") {
 					logging.SetLevel(logrus.DebugLevel)
+				}
+				err := checkFileFlags(c.Bool("no-clobber"), c.String("output-mode"), c.Bool("in-place"), c.String("output") != "")
+				if err != nil {
+					return toExitError(err)
 				}
 				if c.NArg() < 1 {
 					return common.NewExitError("Error: no file specified", codes.NoFileSpecified)
@@ -1299,12 +1334,7 @@ func main() {
 				// We open the file *after* the operations on the tree have been
 				// executed to avoid truncating it when there's errors
 				if c.Bool("in-place") {
-					file, err := os.Create(fileName)
-					if err != nil {
-						return common.NewExitError(fmt.Sprintf("Could not open in-place file for writing: %s", err), codes.CouldNotWriteOutputFile)
-					}
-					defer file.Close()
-					_, err = file.Write(output)
+					err = common.WriteFileInplace(fileName, output, c.String("output-mode"))
 					if err != nil {
 						return toExitError(err)
 					}
@@ -1312,16 +1342,7 @@ func main() {
 					return nil
 				}
 
-				outputFile := os.Stdout
-				if c.String("output") != "" {
-					file, err := os.Create(c.String("output"))
-					if err != nil {
-						return common.NewExitError(fmt.Sprintf("Could not open output file for writing: %s", err), codes.CouldNotWriteOutputFile)
-					}
-					defer file.Close()
-					outputFile = file
-				}
-				_, err = outputFile.Write(output)
+				err = common.WriteFileOrStdout(c.String("output"), output, c.Bool("no-clobber"), c.String("output-mode"))
 				return toExitError(err)
 			},
 		},
@@ -1329,7 +1350,7 @@ func main() {
 			Name:      "edit",
 			Usage:     "edit an encrypted file",
 			ArgsUsage: `file`,
-			Flags: append([]cli.Flag{
+			Flags: concatFlags([]cli.Flag{
 				cli.StringFlag{
 					Name:   "kms, k",
 					Usage:  "comma separated list of KMS ARNs",
@@ -1414,11 +1435,16 @@ func main() {
 					Usage:  "comma separated list of decryption key types",
 					EnvVar: "SOPS_DECRYPTION_ORDER",
 				},
-			}, append(keyserviceFlags, acceptUnencryptedCommentsFlags...)...),
+				outputMode,
+			}, keyserviceFlags, acceptUnencryptedCommentsFlags),
 			Action: func(c *cli.Context) error {
 				warnGlobalFlagsShadowedBySubcommand(c)
 				if c.GlobalBool("verbose") {
 					logging.SetLevel(logrus.DebugLevel)
+				}
+				err := checkFileFlags(false, c.String("output-mode"), false, true)
+				if err != nil {
+					return toExitError(err)
 				}
 				if c.NArg() < 1 {
 					return common.NewExitError("Error: no file specified", codes.NoFileSpecified)
@@ -1479,12 +1505,7 @@ func main() {
 
 				// We open the file *after* the operations on the tree have been
 				// executed to avoid truncating it when there's errors
-				file, err := os.Create(fileName)
-				if err != nil {
-					return common.NewExitError(fmt.Sprintf("Could not open in-place file for writing: %s", err), codes.CouldNotWriteOutputFile)
-				}
-				defer file.Close()
-				_, err = file.Write(output)
+				err = common.WriteFileInplace(fileName, output, c.String("output-mode"))
 				if err != nil {
 					return toExitError(err)
 				}
@@ -1496,7 +1517,7 @@ func main() {
 			Name:      "set",
 			Usage:     `set a specific key or branch in the input document. value must be a JSON encoded string, for example '/path/to/file ["somekey"][0] {"somevalue":true}', or a path if --value-file is used, or omitted if --value-stdin is used`,
 			ArgsUsage: `file index [ value ]`,
-			Flags: append([]cli.Flag{
+			Flags: concatFlags([]cli.Flag{
 				cli.StringFlag{
 					Name:  "input-type",
 					Usage: "currently json, yaml, dotenv, ini and binary are supported. If not set, sops will use the file's extension to determine the type",
@@ -1530,11 +1551,16 @@ func main() {
 					Name:  "idempotent",
 					Usage: "do nothing if the given index already has the given value",
 				},
-			}, append(keyserviceFlags, acceptUnencryptedCommentsFlags...)...),
+				outputMode,
+			}, keyserviceFlags, acceptUnencryptedCommentsFlags),
 			Action: func(c *cli.Context) error {
 				warnGlobalFlagsShadowedBySubcommand(c)
 				if c.GlobalBool("verbose") {
 					logging.SetLevel(logrus.DebugLevel)
+				}
+				err := checkFileFlags(false, c.String("output-mode"), false, true)
+				if err != nil {
+					return toExitError(err)
 				}
 				if c.Bool("value-file") && c.Bool("value-stdin") {
 					return common.NewExitError("Error: cannot use both --value-file and --value-stdin", codes.ErrorGeneric)
@@ -1617,12 +1643,7 @@ func main() {
 
 				// We open the file *after* the operations on the tree have been
 				// executed to avoid truncating it when there's errors
-				file, err := os.Create(fileName)
-				if err != nil {
-					return common.NewExitError(fmt.Sprintf("Could not open in-place file for writing: %s", err), codes.CouldNotWriteOutputFile)
-				}
-				defer file.Close()
-				_, err = file.Write(output)
+				err = common.WriteFileInplace(fileName, output, c.String("output-mode"))
 				if err != nil {
 					return toExitError(err)
 				}
@@ -1634,7 +1655,7 @@ func main() {
 			Name:      "unset",
 			Usage:     `unset a specific key or branch in the input document.`,
 			ArgsUsage: `file index`,
-			Flags: append([]cli.Flag{
+			Flags: concatFlags([]cli.Flag{
 				cli.StringFlag{
 					Name:  "input-type",
 					Usage: "currently json, yaml, dotenv, ini and binary are supported. If not set, sops will use the file's extension to determine the type",
@@ -1660,11 +1681,16 @@ func main() {
 					Name:  "idempotent",
 					Usage: "do nothing if the given index does not exist",
 				},
-			}, append(keyserviceFlags, acceptUnencryptedCommentsFlags...)...),
+				outputMode,
+			}, keyserviceFlags, acceptUnencryptedCommentsFlags),
 			Action: func(c *cli.Context) error {
 				warnGlobalFlagsShadowedBySubcommand(c)
 				if c.GlobalBool("verbose") {
 					logging.SetLevel(logrus.DebugLevel)
+				}
+				err := checkFileFlags(false, c.String("output-mode"), false, true)
+				if err != nil {
+					return toExitError(err)
 				}
 				if c.NArg() != 2 {
 					return common.NewExitError("Error: no file specified, or index is missing", codes.NoFileSpecified)
@@ -1713,12 +1739,7 @@ func main() {
 
 				// We open the file *after* the operations on the tree have been
 				// executed to avoid truncating it when there's errors
-				file, err := os.Create(fileName)
-				if err != nil {
-					return common.NewExitError(fmt.Sprintf("Could not open in-place file for writing: %s", err), codes.CouldNotWriteOutputFile)
-				}
-				defer file.Close()
-				_, err = file.Write(output)
+				err = common.WriteFileInplace(fileName, output, c.String("output-mode"))
 				if err != nil {
 					return toExitError(err)
 				}
@@ -1727,7 +1748,7 @@ func main() {
 			},
 		},
 	}
-	app.Flags = append([]cli.Flag{
+	app.Flags = concatFlags([]cli.Flag{
 		cli.BoolFlag{
 			Name:  "decrypt, d",
 			Usage: "decrypt a file and output the result to stdout",
@@ -1934,7 +1955,7 @@ func main() {
 			Usage:  "comma separated list of decryption key types",
 			EnvVar: "SOPS_DECRYPTION_ORDER",
 		},
-	}, append(keyserviceFlags, acceptUnencryptedCommentsFlags...)...)
+	}, keyserviceFlags, acceptUnencryptedCommentsFlags, outputFileFlags)
 
 	app.Action = func(c *cli.Context) error {
 		isDecryptMode := c.Bool("decrypt")
@@ -1952,6 +1973,13 @@ func main() {
 		warnMoreThanOnePositionalArgument(c)
 		if c.Bool("in-place") && c.String("output") != "" {
 			return common.NewExitError("Error: cannot operate on both --output and --in-place", codes.ErrorConflictingParameters)
+		}
+		if c.Bool("no-clobber") && (isSetMode || isEditMode) {
+			return toExitError(errors.New("Cannot use --no-clobber in set or edit mode"))
+		}
+		err := checkFileFlags(c.Bool("no-clobber"), c.String("output-mode"), c.Bool("in-place"), c.String("output") != "" || isEditMode || isSetMode)
+		if err != nil {
+			return toExitError(err)
 		}
 		fileName, err := filepath.Abs(c.Args()[0])
 		if err != nil {
@@ -2135,12 +2163,7 @@ func main() {
 		// We open the file *after* the operations on the tree have been
 		// executed to avoid truncating it when there's errors
 		if c.Bool("in-place") || isEditMode || isSetMode {
-			file, err := os.Create(fileName)
-			if err != nil {
-				return common.NewExitError(fmt.Sprintf("Could not open in-place file for writing: %s", err), codes.CouldNotWriteOutputFile)
-			}
-			defer file.Close()
-			_, err = file.Write(output)
+			err = common.WriteFileInplace(fileName, output, c.String("output-mode"))
 			if err != nil {
 				return toExitError(err)
 			}
@@ -2148,16 +2171,7 @@ func main() {
 			return nil
 		}
 
-		outputFile := os.Stdout
-		if c.String("output") != "" {
-			file, err := os.Create(c.String("output"))
-			if err != nil {
-				return common.NewExitError(fmt.Sprintf("Could not open output file for writing: %s", err), codes.CouldNotWriteOutputFile)
-			}
-			defer file.Close()
-			outputFile = file
-		}
-		_, err = outputFile.Write(output)
+		err = common.WriteFileOrStdout(c.String("output"), output, c.Bool("no-clobber"), c.String("output-mode"))
 		return toExitError(err)
 	}
 	err := app.Run(os.Args)
