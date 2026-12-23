@@ -192,6 +192,9 @@ func (store Store) appendYamlNodeToTreeBranch(node *yaml.Node, branch sops.TreeB
 			if err != nil {
 				return nil, err
 			}
+			if key.Kind == yaml.ScalarNode && key.Value == "<<" && key.ShortTag() == "!!merge" {
+				return nil, errors.New("YAML merge keys are not supported by SOPS since comment handling with them is an open question")
+			}
 			if _, ok := seenKeys[keyValue]; ok {
 				return nil, fmt.Errorf("mapping key %q already defined", keyValue)
 			}

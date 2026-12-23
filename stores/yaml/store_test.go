@@ -480,6 +480,16 @@ i: &i [*h,*h,*h,*h,*h,*h,*h,*h,*h,*h]
 				},
 			},
 		},
+		{
+			name: "merge key",
+			input: `
+bar: &bar
+  baz: bam
+foo:
+  <<: *bar
+`,
+			expectedError: ptr("Error unmarshaling input YAML: YAML merge keys are not supported by SOPS since comment handling with them is an open question"),
+		},
 	}
 
 	for _, tt := range tests {
