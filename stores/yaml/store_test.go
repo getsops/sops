@@ -468,6 +468,43 @@ list:
 	assert.Equal(t, "\"\\tfoo\\n\\tbar\\n\"\n", string(bytes))
 }
 
+func TestMultilineStringsInSequence(t *testing.T) {
+	branches := sops.TreeBranches{
+		sops.TreeBranch{
+			sops.TreeItem{Key: "outside", Value: "\nfoo\nbar\n"},
+			sops.TreeItem{
+				Key: "list",
+				Value: []interface{}{
+					"foo\n  bar\n",
+					"\nfoo\nbar\n",
+					"  foo\nbar\n",
+					sops.TreeBranch{
+						sops.TreeItem{Key: "script", Value: "\n  foo\n  bar\n"},
+					},
+				},
+			},
+		},
+	}
+	expected := `outside: |4
+
+    foo
+    bar
+list:
+    - |
+      foo
+        bar
+    - "\nfoo\nbar\n"
+    - "  foo\nbar\n"
+    - script: "\n  foo\n  bar\n"
+`
+	bytes, err := (&Store{}).EmitPlainFile(branches)
+	assert.Nil(t, err)
+	assert.Equal(t, expected, string(bytes))
+	result, err := (&Store{}).LoadPlainFile(bytes)
+	assert.Nil(t, err)
+	assert.Equal(t, branches, result)
+}
+
 func TestHasSopsTopLevelKey(t *testing.T) {
 	ok := (&Store{}).HasSopsTopLevelKey(sops.TreeBranch{
 		sops.TreeItem{
