@@ -373,6 +373,19 @@ rootunique:
 			expectedError: ptr(`yaml: construct errors: line 3: mapping key "hello" already defined at line 2`),
 		},
 		{
+			name: "duplicate attributes 2",
+			input: `
+foo: bar
+---
+hello: Sops config file
+hello: Duplicates are not ok
+rootunique:
+  key2: "value"
+  key2: "foo"
+`,
+			expectedError: ptr(`Error unmarshaling input YAML: mapping key "hello" already defined`),
+		},
+		{
 			name: "recursive aliases",
 			input: `
 foo: bar
