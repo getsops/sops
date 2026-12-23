@@ -1740,6 +1740,76 @@ bar: |-
     }
 
     #[test]
+    fn proper_subcommands_warn_shadowed_global_flags() {
+        let decrypt_flags: &[&[&str]] = &[
+            &["--output-type", "json"],
+            &["--input-type", "json"],
+            &["--output", "ignored-output.json"],
+            &["--extract", "[\"foo\"]"],
+            &["--ignore-mac"],
+        ];
+
+        for flags in decrypt_flags {
+            let output = Command::new(SOPS_BINARY_PATH)
+                .args(*flags)
+                .arg("decrypt")
+                .arg("res/format.enc.yaml")
+                .output()
+                .expect("Error running sops");
+            assert!(
+                output.status.success(),
+                "sops accepted global flags: {flags:?}"
+            );
+            assert!(
+                String::from_utf8_lossy(&output.stderr)
+                    .contains("is ignored when specified before the decrypt subcommand. Note that this will become an error in a future version."),
+                "sops did not explain the ignored global flags: {flags:?}; stderr: {:?}",
+				String::from_utf8_lossy(&output.stderr)
+            );
+        }
+
+        for (subcommand, arguments) in [
+            ("encrypt", vec!["nonexistent.yaml"]),
+            ("rotate", vec!["nonexistent.yaml"]),
+            // ("edit", vec!["nonexistent.yaml"]),  -- only enable this when we actively reject global flags
+            ("set", vec!["nonexistent.yaml", "[\"foo\"]", "bar"]),
+            ("unset", vec!["nonexistent.yaml", "[\"foo\"]"]),
+        ] {
+            let output = Command::new(SOPS_BINARY_PATH)
+                .arg("--output-type")
+                .arg("json")
+                .arg(subcommand)
+                .args(arguments)
+                .output()
+                .expect("Error running sops");
+            assert!(
+                String::from_utf8_lossy(&output.stderr).contains(&format!(
+                    "is ignored when specified before the {subcommand} subcommand. Note that this will become an error in a future version."
+                )),
+                "sops did not explain the ignored --output-type global flag; stderr: {:?}",
+				String::from_utf8_lossy(&output.stderr)
+            );
+        }
+    }
+
+    #[test]
+    fn decrypt_output_type_after_subcommand_emits_json() {
+        let output = Command::new(SOPS_BINARY_PATH)
+            .arg("decrypt")
+            .arg("--output-type")
+            .arg("json")
+            .arg("res/format.enc.yaml")
+            .output()
+            .expect("Error running sops");
+        assert!(output.status.success(), "SOPS didn't return successfully");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "{\n\t\"foo\": \"bar\"\n}\n",
+            "Unexpected decrypted content"
+        );
+    }
+
+    #[test]
     fn test_slice_comment_round_trip() {
         let file_path = prepare_temp_file(
             "test_slice_comment_round_trip.yaml",

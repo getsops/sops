@@ -957,6 +957,32 @@ func TestTruncateTreeNotArray(t *testing.T) {
 	assert.Nil(t, result, "Truncate result was not nil upon %s", err)
 }
 
+func TestTruncateTreeNotMap(t *testing.T) {
+	tree := TreeBranch{
+		{Key: "string", Value: "value"},
+		{Key: "null", Value: nil},
+		{Key: "list", Value: []interface{}{"one"}},
+	}
+	for _, key := range []string{"string", "null", "list"} {
+		t.Run(key, func(t *testing.T) {
+			result, err := tree.Truncate([]interface{}{key, "bar"})
+			assert.ErrorContains(t, err, "component ['bar'] is string, but tree part is not a map")
+			assert.Nil(t, result)
+		})
+	}
+}
+
+func TestTruncateTreeMapWithIntegerComponent(t *testing.T) {
+	tree := TreeBranch{
+		{Key: "foo", Value: TreeBranch{{Key: "bar", Value: "baz"}}},
+	}
+	for _, path := range [][]interface{}{{0}, {"foo", 0}} {
+		result, err := tree.Truncate(path)
+		assert.ErrorContains(t, err, "component [0] is integer, but tree part is not a slice")
+		assert.Nil(t, result)
+	}
+}
+
 func TestTruncateTreeArrayOutOfBounds(t *testing.T) {
 	tree := TreeBranch{
 		TreeItem{

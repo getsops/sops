@@ -332,8 +332,12 @@ func (branch TreeBranch) Truncate(path []interface{}) (interface{}, error) {
 	for _, component := range path {
 		switch component := component.(type) {
 		case string:
+			currentBranch, ok := current.(TreeBranch)
+			if !ok {
+				return nil, fmt.Errorf("component ['%s'] is string, but tree part is not a map", component)
+			}
 			found := false
-			for _, item := range current.(TreeBranch) {
+			for _, item := range currentBranch {
 				if item.Key == component {
 					current = item.Value
 					found = true
@@ -344,7 +348,8 @@ func (branch TreeBranch) Truncate(path []interface{}) (interface{}, error) {
 				return nil, fmt.Errorf("component ['%s'] not found", component)
 			}
 		case int:
-			if reflect.ValueOf(current).Kind() != reflect.Slice {
+			// A TreeBranch is a slice as well, but it represents a map.
+			if _, ok := current.(TreeBranch); ok || reflect.ValueOf(current).Kind() != reflect.Slice {
 				return nil, fmt.Errorf("component [%d] is integer, but tree part is not a slice", component)
 			}
 			position := component
@@ -608,6 +613,10 @@ func (tree Tree) Encrypt(key []byte, cipher Cipher) (string, error) {
 	return fmt.Sprintf("%X", hash.Sum(nil)), nil
 }
 
+type DecryptOptions struct {
+	AcceptUnencryptedComments bool
+}
+
 // Decrypt walks over the tree and decrypts all values with the provided cipher,
 // except those whose key ends with the UnencryptedSuffix specified on the Metadata struct,
 // those not ending with EncryptedSuffix, if EncryptedSuffix is provided (by default it is not),
@@ -616,7 +625,10 @@ func (tree Tree) Encrypt(key []byte, cipher Cipher) (string, error) {
 // If decryption is successful, it returns the MAC for the decrypted tree
 // (all values if MACOnlyEncrypted is false, or only over values which end
 // up decrypted if MACOnlyEncrypted is true).
-func (tree Tree) Decrypt(key []byte, cipher Cipher) (string, error) {
+func (tree Tree) DecryptWithOptions(key []byte, cipher Cipher, options *DecryptOptions) (string, error) {
+	if options == nil {
+		return "", fmt.Errorf("options must not be nil")
+	}
 	log.Debug("Decrypting tree")
 	audit.SubmitEvent(audit.DecryptEvent{
 		File: tree.FilePath,
@@ -638,6 +650,9 @@ func (tree Tree) Decrypt(key []byte, cipher Cipher) (string, error) {
 				if isComment {
 					v, err = cipher.Decrypt(c.Value, key, pathString)
 					if err != nil {
+						if !options.AcceptUnencryptedComments {
+							return nil, fmt.Errorf("Found unexpected unencrypted comment in file. Error: %w", err)
+						}
 						// Assume the comment was not encrypted in the first place
 						log.WithField("comment", c.Value).
 							Warn("Found possibly unencrypted comment in file. " +
@@ -680,6 +695,14 @@ func (tree Tree) Decrypt(key []byte, cipher Cipher) (string, error) {
 		}
 	}
 	return fmt.Sprintf("%X", hash.Sum(nil)), nil
+}
+
+// Backwards compatibility helper for DecryptWithOptions.
+func (tree Tree) Decrypt(key []byte, cipher Cipher) (string, error) {
+	options := &DecryptOptions{
+		AcceptUnencryptedComments: true, // for backwards compatibility, will change in the future
+	}
+	return tree.DecryptWithOptions(key, cipher, options)
 }
 
 // GenerateDataKey generates a new random data key and encrypts it with all MasterKeys.

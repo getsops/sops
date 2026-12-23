@@ -440,6 +440,34 @@ func TestIndent1(t *testing.T) {
 	assert.Equal(t, INDENT_1_OUT, bytes)
 }
 
+func TestMultilineStringWithLeadingTab(t *testing.T) {
+	value := "\tfoo\n\tbar\n"
+	branches := sops.TreeBranches{
+		sops.TreeBranch{
+			sops.TreeItem{Key: "value", Value: value},
+			sops.TreeItem{Key: "list", Value: []interface{}{value, "baz"}},
+			sops.TreeItem{Key: value, Value: "key"},
+		},
+	}
+	expected := `value: "\tfoo\n\tbar\n"
+list:
+    - "\tfoo\n\tbar\n"
+    - baz
+? "\tfoo\n\tbar\n"
+: key
+`
+	bytes, err := (&Store{}).EmitPlainFile(branches)
+	assert.Nil(t, err)
+	assert.Equal(t, expected, string(bytes))
+	result, err := (&Store{}).LoadPlainFile(bytes)
+	assert.Nil(t, err)
+	assert.Equal(t, branches, result)
+
+	bytes, err = (&Store{}).EmitValue(value)
+	assert.Nil(t, err)
+	assert.Equal(t, "\"\\tfoo\\n\\tbar\\n\"\n", string(bytes))
+}
+
 func TestHasSopsTopLevelKey(t *testing.T) {
 	ok := (&Store{}).HasSopsTopLevelKey(sops.TreeBranch{
 		sops.TreeItem{
