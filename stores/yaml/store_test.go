@@ -471,6 +471,195 @@ i: &i [*h,*h,*h,*h,*h,*h,*h,*h,*h,*h]
 				},
 			},
 		},
+		{
+			name: "bad merge key 1",
+			input: `
+foo:
+  <<: foo
+`,
+			expectedError: ptr("yaml: line 3: map merge requires map or sequence of maps as the value"),
+		},
+		{
+			name: "bad merge key 2",
+			input: `
+foo:
+  <<: [foo]
+`,
+			expectedError: ptr("yaml: line 3: map merge requires map or sequence of maps as the value"),
+		},
+		{
+			name: "bad merge key 3",
+			input: `
+foo: bar
+---
+foo:
+  <<: foo
+`,
+			expectedError: ptr("Error unmarshaling input YAML: map merge requires map or sequence of maps as the value, got string"),
+		},
+		{
+			name: "bad merge key 4",
+			input: `
+foo: bar
+---
+foo:
+  <<: [1.0]
+`,
+			expectedError: ptr("Error unmarshaling input YAML: map merge requires map or sequence of maps as the value, got float64 in sequence"),
+		},
+		{
+			name: "bad merge key 5",
+			input: `
+foo: bar
+---
+foo:
+  <<: [1.0]
+  <<: foo
+`,
+			expectedError: ptr("Error unmarshaling input YAML: merge mapping key already defined"),
+		},
+		{
+			name: "merge key",
+			input: `
+foo: &foo
+  # start
+  x: 1  # foo
+  # before
+  <<: {x: 2, y: 3}
+  # after
+  z: 4  # bar
+bar: &bar
+  # start
+  x: 1
+  # before
+  <<: [{x: 2, y: 3}, {x: 4, y: 5, z: 6, a: 7}]
+  # after
+  z: 4
+baz:
+  <<: [*foo, *bar]
+`,
+			expectedBranches: &sops.TreeBranches{
+				sops.TreeBranch{
+					sops.TreeItem{
+						Key: "foo",
+						Value: sops.TreeBranch{
+							sops.TreeItem{
+								Key:   sops.Comment{Value: " start"},
+								Value: nil,
+							},
+							sops.TreeItem{
+								Key:   sops.Comment{Value: " foo", Inline: true},
+								Value: nil,
+							},
+							sops.TreeItem{Key: "x", Value: 1},
+							sops.TreeItem{
+								Key:   sops.Comment{Value: " before"},
+								Value: nil,
+							},
+							sops.TreeItem{Key: "y", Value: 3},
+							sops.TreeItem{
+								Key:   sops.Comment{Value: " after"},
+								Value: nil,
+							},
+							sops.TreeItem{
+								Key:   sops.Comment{Value: " bar", Inline: true},
+								Value: nil,
+							},
+							sops.TreeItem{Key: "z", Value: 4},
+						},
+					},
+					sops.TreeItem{
+						Key: "bar",
+						Value: sops.TreeBranch{
+							sops.TreeItem{
+								Key:   sops.Comment{Value: " start"},
+								Value: nil,
+							},
+							sops.TreeItem{Key: "x", Value: 1},
+							sops.TreeItem{
+								Key:   sops.Comment{Value: " before"},
+								Value: nil,
+							},
+							sops.TreeItem{Key: "y", Value: 3},
+							sops.TreeItem{Key: "a", Value: 7},
+							sops.TreeItem{
+								Key:   sops.Comment{Value: " after"},
+								Value: nil,
+							},
+							sops.TreeItem{Key: "z", Value: 4},
+						},
+					},
+					sops.TreeItem{
+						Key: "baz",
+						Value: sops.TreeBranch{
+							sops.TreeItem{
+								Key:   sops.Comment{Value: " start"},
+								Value: nil,
+							},
+							sops.TreeItem{
+								Key:   sops.Comment{Value: " foo", Inline: true},
+								Value: nil,
+							},
+							sops.TreeItem{Key: "x", Value: 1},
+							sops.TreeItem{
+								Key:   sops.Comment{Value: " before"},
+								Value: nil,
+							},
+							sops.TreeItem{Key: "y", Value: 3},
+							sops.TreeItem{
+								Key:   sops.Comment{Value: " after"},
+								Value: nil,
+							},
+							sops.TreeItem{
+								Key:   sops.Comment{Value: " bar", Inline: true},
+								Value: nil,
+							},
+							sops.TreeItem{Key: "z", Value: 4},
+							sops.TreeItem{
+								Key:   sops.Comment{Value: " start"},
+								Value: nil,
+							},
+							sops.TreeItem{
+								Key:   sops.Comment{Value: " before"},
+								Value: nil,
+							},
+							sops.TreeItem{Key: "a", Value: 7},
+							sops.TreeItem{
+								Key:   sops.Comment{Value: " after"},
+								Value: nil,
+							},
+						},
+					},
+				},
+			},
+			expectedOutput: ptr(`foo:
+    # start
+    x: 1 # foo
+    # before
+    "y": 3
+    # after
+    z: 4 # bar
+bar:
+    # start
+    x: 1
+    # before
+    "y": 3
+    a: 7
+    # after
+    z: 4
+baz:
+    # start
+    x: 1 # foo
+    # before
+    "y": 3
+    # after
+    z: 4 # bar
+    # start
+    # before
+    a: 7
+    # after
+`),
+		},
 	}
 
 	for _, tt := range tests {
