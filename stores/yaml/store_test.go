@@ -512,6 +512,19 @@ rootunique:
 	_, err := s.LoadPlainFile([]byte(data))
 	assert.NotNil(t, err)
 	assert.Equal(t, `yaml: construct errors: line 3: mapping key "hello" already defined at line 2`, err.Error())
+
+	data = `
+foo: bar
+---
+hello: Sops config file
+hello: Duplicates are not ok
+rootunique:
+  key2: "value"
+  key2: "foo"
+`
+	_, err = s.LoadPlainFile([]byte(data))
+	assert.NotNil(t, err)
+	assert.Equal(t, `Error unmarshaling input YAML: mapping key "hello" already defined`, err.Error())
 }
 
 func TestRecursiveAliases(t *testing.T) {
