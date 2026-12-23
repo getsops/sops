@@ -214,26 +214,47 @@ func (store *Store) addCommentsLine(node *yaml.Node, comments []string) []string
 	return nil
 }
 
-func (store *Store) treeValueToNode(in interface{}) *yaml.Node {
+// scalarToNode converts a scalar value or a key to a YAML node.
+func scalarToNode(in interface{}) (*yaml.Node, error) {
+	if s, ok := in.(string); ok && strings.HasPrefix(s, "\t") && strings.Contains(s, "\n") {
+		// The YAML library writes multi-line strings as block scalars, but cannot
+		// read a block scalar back whose first line starts with a tab.
+		return &yaml.Node{
+			Kind:  yaml.ScalarNode,
+			Tag:   "!!str",
+			Value: s,
+			Style: yaml.DoubleQuotedStyle,
+		}, nil
+	}
+	node := &yaml.Node{}
+	if err := node.Encode(in); err != nil {
+		return nil, err
+	}
+	return node, nil
+}
+
+func (store *Store) treeValueToNode(in interface{}) (*yaml.Node, error) {
 	switch in := in.(type) {
 	case sops.TreeBranch:
 		var mapping = &yaml.Node{}
 		mapping.Kind = yaml.MappingNode
-		store.appendTreeBranch(in, mapping)
-		return mapping
+		if err := store.appendTreeBranch(in, mapping); err != nil {
+			return nil, err
+		}
+		return mapping, nil
 	case []interface{}:
 		var sequence = &yaml.Node{}
 		sequence.Kind = yaml.SequenceNode
-		store.appendSequence(in, sequence)
-		return sequence
+		if err := store.appendSequence(in, sequence); err != nil {
+			return nil, err
+		}
+		return sequence, nil
 	default:
-		var valueNode = &yaml.Node{}
-		valueNode.Encode(in)
-		return valueNode
+		return scalarToNode(in)
 	}
 }
 
-func (store *Store) appendSequence(in []interface{}, sequence *yaml.Node) {
+func (store *Store) appendSequence(in []interface{}, sequence *yaml.Node) error {
 	var headComments []string
 	var inlineComments []string
 	var beginning bool = true
@@ -249,7 +270,10 @@ func (store *Store) appendSequence(in []interface{}, sequence *yaml.Node) {
 				headComments = store.addCommentsHead(sequence, headComments)
 				beginning = false
 			}
-			itemNode := store.treeValueToNode(item)
+			itemNode, err := store.treeValueToNode(item)
+			if err != nil {
+				return err
+			}
 			headComments = store.addCommentsHead(itemNode, headComments)
 			inlineComments = store.addCommentsLine(itemNode, inlineComments)
 			sequence.Content = append(sequence.Content, itemNode)
@@ -263,9 +287,10 @@ func (store *Store) appendSequence(in []interface{}, sequence *yaml.Node) {
 			store.addCommentsFoot(sequence.Content[len(sequence.Content)-1], headComments)
 		}
 	}
+	return nil
 }
 
-func (store *Store) appendTreeBranch(branch sops.TreeBranch, mapping *yaml.Node) {
+func (store *Store) appendTreeBranch(branch sops.TreeBranch, mapping *yaml.Node) error {
 	var headComments []string
 	var inlineComments []string
 	var beginning bool = true
@@ -281,10 +306,15 @@ func (store *Store) appendTreeBranch(branch sops.TreeBranch, mapping *yaml.Node)
 				headComments = store.addCommentsHead(mapping, headComments)
 				beginning = false
 			}
-			var keyNode = &yaml.Node{}
-			keyNode.Encode(item.Key)
+			keyNode, err := scalarToNode(item.Key)
+			if err != nil {
+				return err
+			}
 			headComments = store.addCommentsHead(keyNode, headComments)
-			valueNode := store.treeValueToNode(item.Value)
+			valueNode, err := store.treeValueToNode(item.Value)
+			if err != nil {
+				return err
+			}
 			inlineComments = store.addCommentsLine(valueNode, inlineComments)
 			mapping.Content = append(mapping.Content, keyNode, valueNode)
 		}
@@ -297,6 +327,7 @@ func (store *Store) appendTreeBranch(branch sops.TreeBranch, mapping *yaml.Node)
 			store.addCommentsFoot(mapping.Content[len(mapping.Content)-2], headComments)
 		}
 	}
+	return nil
 }
 
 // LoadEncryptedFile loads the contents of an encrypted yaml file onto a
@@ -388,12 +419,14 @@ func (store *Store) EmitPlainFile(branches sops.TreeBranches) ([]byte, error) {
 		var mapping = yaml.Node{}
 		mapping.Kind = yaml.MappingNode
 		// Marshal branch to global mapping node
-		store.appendTreeBranch(branch, &mapping)
+		if err := store.appendTreeBranch(branch, &mapping); err != nil {
+			return nil, fmt.Errorf("Error encoding to YAML: %s", err)
+		}
 		doc.Content = append(doc.Content, &mapping)
 		// Encode YAML
 		err := e.Encode(&doc)
 		if err != nil {
-			return nil, fmt.Errorf("Error marshaling to YAML: %s", err)
+			return nil, fmt.Errorf("Error encoding to YAML: %s", err)
 		}
 	}
 	e.Close()
@@ -403,7 +436,10 @@ func (store *Store) EmitPlainFile(branches sops.TreeBranches) ([]byte, error) {
 // EmitValue returns bytes corresponding to a single encoded value
 // in a generic interface{} object
 func (store *Store) EmitValue(v interface{}) ([]byte, error) {
-	n := store.treeValueToNode(v)
+	n, err := store.treeValueToNode(v)
+	if err != nil {
+		return nil, fmt.Errorf("Error encoding to YAML: %s", err)
+	}
 	return yaml.Marshal(n)
 }
 
