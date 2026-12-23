@@ -420,13 +420,13 @@ func (store *Store) EmitPlainFile(branches sops.TreeBranches) ([]byte, error) {
 		mapping.Kind = yaml.MappingNode
 		// Marshal branch to global mapping node
 		if err := store.appendTreeBranch(branch, &mapping); err != nil {
-			return nil, fmt.Errorf("Error marshaling to YAML: %s", err)
+			return nil, fmt.Errorf("Error encoding to YAML: %s", err)
 		}
 		doc.Content = append(doc.Content, &mapping)
 		// Encode YAML
 		err := e.Encode(&doc)
 		if err != nil {
-			return nil, fmt.Errorf("Error marshaling to YAML: %s", err)
+			return nil, fmt.Errorf("Error encoding to YAML: %s", err)
 		}
 	}
 	e.Close()
@@ -438,7 +438,7 @@ func (store *Store) EmitPlainFile(branches sops.TreeBranches) ([]byte, error) {
 func (store *Store) EmitValue(v interface{}) ([]byte, error) {
 	n, err := store.treeValueToNode(v)
 	if err != nil {
-		return nil, fmt.Errorf("Error marshaling to YAML: %s", err)
+		return nil, fmt.Errorf("Error encoding to YAML: %s", err)
 	}
 	return yaml.Marshal(n)
 }

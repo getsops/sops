@@ -449,8 +449,16 @@ func TestMultilineStringWithLeadingTab(t *testing.T) {
 			sops.TreeItem{Key: value, Value: "key"},
 		},
 	}
+	expected := `value: "\tfoo\n\tbar\n"
+list:
+    - "\tfoo\n\tbar\n"
+    - baz
+? "\tfoo\n\tbar\n"
+: key
+`
 	bytes, err := (&Store{}).EmitPlainFile(branches)
 	assert.Nil(t, err)
+	assert.Equal(t, expected, string(bytes))
 	result, err := (&Store{}).LoadPlainFile(bytes)
 	assert.Nil(t, err)
 	assert.Equal(t, branches, result)
