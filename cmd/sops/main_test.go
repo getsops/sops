@@ -20,6 +20,12 @@ func TestParseTreePathInvalid(t *testing.T) {
 		assert.Error(t, err, arg)
 		assert.Nil(t, path, arg)
 	}
+	// These used to be accepted with the last character of the key removed.
+	for _, arg := range []string{`["a]`, `['a]`, `["a']`, `["key]["b"]`} {
+		path, err := parseTreePath(arg)
+		assert.ErrorContains(t, err, "unterminated string", arg)
+		assert.Nil(t, path, arg)
+	}
 }
 
 func TestJSONValueToTreeInsertableValue(t *testing.T) {

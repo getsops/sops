@@ -2472,7 +2472,7 @@ func parseTreePath(arg string) ([]interface{}, error) {
 		}
 		if component[0] == byte('"') || component[0] == byte('\'') {
 			// The component is a string
-			if len(component) < 2 {
+			if len(component) < 2 || component[len(component)-1] != component[0] {
 				return nil, fmt.Errorf("component %s has an unterminated string", component)
 			}
 			component = component[1 : len(component)-1]
