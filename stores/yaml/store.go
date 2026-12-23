@@ -152,6 +152,9 @@ func (store Store) appendYamlNodeToTreeBranch(node *yaml.Node, branch sops.TreeB
 	}
 	switch node.Kind {
 	case yaml.DocumentNode:
+		if len(node.Content) > 1 {
+			return nil, fmt.Errorf("Unexpected situation: found document node with %d children", len(node.Content))
+		}
 		for _, item := range node.Content {
 			branch, err = store.appendYamlNodeToTreeBranch(item, branch, false, aliases)
 			if err != nil {
@@ -161,6 +164,7 @@ func (store Store) appendYamlNodeToTreeBranch(node *yaml.Node, branch sops.TreeB
 	case yaml.SequenceNode:
 		return nil, fmt.Errorf("YAML documents that are sequences are not supported")
 	case yaml.MappingNode:
+		seenKeys := make(map[interface{}]bool)
 		for i := 0; i < len(node.Content); i += 2 {
 			// count the key
 			err = aliases.value()
@@ -188,6 +192,10 @@ func (store Store) appendYamlNodeToTreeBranch(node *yaml.Node, branch sops.TreeB
 			if err != nil {
 				return nil, err
 			}
+			if _, ok := seenKeys[keyValue]; ok {
+				return nil, fmt.Errorf("mapping key %q already defined", keyValue)
+			}
+			seenKeys[keyValue] = true
 			branch = append(branch, sops.TreeItem{
 				Key:   keyValue,
 				Value: valueTV,

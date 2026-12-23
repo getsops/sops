@@ -176,13 +176,27 @@ prometheus-node-exporter:
 		`,
 				},
 				{
-					name: "comment 4",
+					name: "comment 5",
 					input: `# foo
 		---
 		key: value
 		`,
 				},
 		*/
+		{
+			name: "comment 6",
+			input: `# header
+
+a: 1
+`,
+			expectedBranches: &sops.TreeBranches{sops.TreeBranch{
+				sops.TreeItem{Key: sops.Comment{Value: " header"}},
+				sops.TreeItem{Key: "a", Value: 1},
+			}},
+			expectedOutput: ptr(`# header
+a: 1
+`),
+		},
 		{
 			name:             "empty",
 			input:            "",
@@ -366,6 +380,19 @@ rootunique:
 `,
 			expectedError: ptr(`yaml: unmarshal errors:
   line 3: mapping key "hello" already defined at line 2`),
+		},
+		{
+			name: "duplicate attributes 2",
+			input: `
+foo: bar
+---
+hello: Sops config file
+hello: Duplicates are not ok
+rootunique:
+  key2: "value"
+  key2: "foo"
+`,
+			expectedError: ptr(`Error unmarshaling input YAML: mapping key "hello" already defined`),
 		},
 		{
 			name: "recursive aliases",
