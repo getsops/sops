@@ -22,6 +22,7 @@ type Opts struct {
 	EnsureConfigOrder bool
 	ConfigPath        string
 	InputType         string
+	OutputMode        string
 }
 
 // UpdateKeys update the keys for a given file
@@ -114,14 +115,9 @@ func updateFile(opts Opts) error {
 	if err != nil {
 		return common.NewExitError(fmt.Sprintf("Could not marshal tree: %s", err), codes.ErrorDumpingTree)
 	}
-	outputFile, err := os.Create(opts.InputPath)
+	err = common.WriteFileInplace(opts.InputPath, output, opts.OutputMode)
 	if err != nil {
-		return fmt.Errorf("could not open file for writing: %s", err)
-	}
-	defer outputFile.Close()
-	_, err = outputFile.Write(output)
-	if err != nil {
-		return fmt.Errorf("error writing to file: %s", err)
+		return err
 	}
 	log.Printf("File %s synced with new keys", opts.InputPath)
 	return nil

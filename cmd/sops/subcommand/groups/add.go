@@ -19,6 +19,7 @@ type AddOpts struct {
 	InPlace         bool
 	KeyServices     []keyservice.KeyServiceClient
 	DecryptionOrder []string
+	OutputMode      string
 }
 
 // Add adds a key group to a SOPS file
@@ -44,15 +45,9 @@ func Add(opts AddOpts) error {
 	if err != nil {
 		return err
 	}
-	var outputFile = os.Stdout
 	if opts.InPlace {
-		var err error
-		outputFile, err = os.Create(opts.InputPath)
-		if err != nil {
-			return err
-		}
-		defer outputFile.Close()
+		return common.WriteFileInplace(opts.InputPath, output, opts.OutputMode)
 	}
-	outputFile.Write(output)
-	return nil
+	_, err = os.Stdout.Write(output)
+	return err
 }
