@@ -113,10 +113,10 @@ func (store *Store) EmitPlainFile(in sops.TreeBranches) ([]byte, error) {
 
 // EmitValue returns a single value as bytes
 func (Store) EmitValue(v interface{}) ([]byte, error) {
-	if s, ok := v.(string); ok {
-		return []byte(s), nil
+	if v == nil || stores.IsComplexValue(v) {
+		return nil, fmt.Errorf("the dotenv store only supports emitting simple values, got %T", v)
 	}
-	return nil, fmt.Errorf("the dotenv store only supports emitting strings, got %T", v)
+	return []byte(stores.ValToString(v)), nil
 }
 
 // EmitExample returns the bytes corresponding to an example Flat Tree runtime object

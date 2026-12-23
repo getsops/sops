@@ -3,6 +3,7 @@ package dotenv
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/getsops/sops/v3"
 	"github.com/stretchr/testify/assert"
@@ -78,9 +79,32 @@ func TestEmitValueString(t *testing.T) {
 	assert.Equal(t, []byte("hello"), bytes)
 }
 
-func TestEmitValueNonstring(t *testing.T) {
-	_, err := (&Store{}).EmitValue(BRANCH)
-	assert.NotNil(t, err)
+func TestEmitValueSimple(t *testing.T) {
+	for _, tc := range []struct {
+		value    interface{}
+		expected string
+	}{
+		{8080, "8080"},
+		{1.5, "1.5"},
+		{2.0, "2.0"},
+		{true, "true"},
+		{time.Date(2024, 1, 2, 3, 4, 5, 0, time.UTC), "2024-01-02T03:04:05Z"},
+	} {
+		bytes, err := (&Store{}).EmitValue(tc.value)
+		assert.Nil(t, err)
+		assert.Equal(t, tc.expected, string(bytes))
+	}
+}
+
+func TestEmitValueNotSimple(t *testing.T) {
+	for _, value := range []interface{}{
+		BRANCH,
+		[]interface{}{"a", "b"},
+		nil,
+	} {
+		_, err := (&Store{}).EmitValue(value)
+		assert.NotNil(t, err)
+	}
 }
 
 func TestEmitEncryptedFileStability(t *testing.T) {
