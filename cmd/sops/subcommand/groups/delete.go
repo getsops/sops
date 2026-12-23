@@ -28,6 +28,9 @@ func Delete(opts DeleteOpts) error {
 	if err != nil {
 		return err
 	}
+	if opts.Group >= uint(len(tree.Metadata.KeyGroups)) {
+		return fmt.Errorf("key group %d does not exist, the file has %d key group(s)", opts.Group, len(tree.Metadata.KeyGroups))
+	}
 	dataKey, err := tree.Metadata.GetDataKeyWithKeyServices(opts.KeyServices, opts.DecryptionOrder)
 	if err != nil {
 		return err
@@ -44,7 +47,10 @@ func Delete(opts DeleteOpts) error {
 			len(tree.Metadata.KeyGroups))
 	}
 
-	tree.Metadata.UpdateMasterKeysWithKeyServices(dataKey, opts.KeyServices)
+	errs := tree.Metadata.UpdateMasterKeysWithKeyServices(dataKey, opts.KeyServices)
+	if len(errs) > 0 {
+		return fmt.Errorf("error updating one or more master keys: %s", errs)
+	}
 	output, err := opts.OutputStore.EmitEncryptedFile(*tree)
 	if err != nil {
 		return err

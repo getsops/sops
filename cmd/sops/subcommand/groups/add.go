@@ -1,6 +1,7 @@
 package groups
 
 import (
+	"fmt"
 	"os"
 
 	"github.com/getsops/sops/v3"
@@ -35,7 +36,10 @@ func Add(opts AddOpts) error {
 	if opts.GroupThreshold != 0 {
 		tree.Metadata.ShamirThreshold = opts.GroupThreshold
 	}
-	tree.Metadata.UpdateMasterKeysWithKeyServices(dataKey, opts.KeyServices)
+	errs := tree.Metadata.UpdateMasterKeysWithKeyServices(dataKey, opts.KeyServices)
+	if len(errs) > 0 {
+		return fmt.Errorf("error updating one or more master keys: %s", errs)
+	}
 	output, err := opts.OutputStore.EmitEncryptedFile(*tree)
 	if err != nil {
 		return err
