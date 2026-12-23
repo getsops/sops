@@ -859,7 +859,7 @@ func main() {
 			}, append(keyserviceFlags, acceptUnencryptedCommentsFlags...)...),
 			Action: func(c *cli.Context) error {
 				warnGlobalFlagsShadowedBySubcommand(c)
-				if c.Bool("verbose") {
+				if c.GlobalBool("verbose") {
 					logging.SetLevel(logrus.DebugLevel)
 				}
 				readFromStdin := c.NArg() == 0
@@ -1055,7 +1055,7 @@ func main() {
 			}, keyserviceFlags...),
 			Action: func(c *cli.Context) error {
 				warnGlobalFlagsShadowedBySubcommand(c)
-				if c.Bool("verbose") {
+				if c.GlobalBool("verbose") {
 					logging.SetLevel(logrus.DebugLevel)
 				}
 				readFromStdin := c.NArg() == 0
@@ -1242,7 +1242,7 @@ func main() {
 			}, append(keyserviceFlags, acceptUnencryptedCommentsFlags...)...),
 			Action: func(c *cli.Context) error {
 				warnGlobalFlagsShadowedBySubcommand(c)
-				if c.Bool("verbose") {
+				if c.GlobalBool("verbose") {
 					logging.SetLevel(logrus.DebugLevel)
 				}
 				if c.NArg() < 1 {
@@ -1417,7 +1417,7 @@ func main() {
 			}, append(keyserviceFlags, acceptUnencryptedCommentsFlags...)...),
 			Action: func(c *cli.Context) error {
 				warnGlobalFlagsShadowedBySubcommand(c)
-				if c.Bool("verbose") {
+				if c.GlobalBool("verbose") {
 					logging.SetLevel(logrus.DebugLevel)
 				}
 				if c.NArg() < 1 {
@@ -1533,7 +1533,7 @@ func main() {
 			}, append(keyserviceFlags, acceptUnencryptedCommentsFlags...)...),
 			Action: func(c *cli.Context) error {
 				warnGlobalFlagsShadowedBySubcommand(c)
-				if c.Bool("verbose") {
+				if c.GlobalBool("verbose") {
 					logging.SetLevel(logrus.DebugLevel)
 				}
 				if c.Bool("value-file") && c.Bool("value-stdin") {
@@ -1663,7 +1663,7 @@ func main() {
 			}, append(keyserviceFlags, acceptUnencryptedCommentsFlags...)...),
 			Action: func(c *cli.Context) error {
 				warnGlobalFlagsShadowedBySubcommand(c)
-				if c.Bool("verbose") {
+				if c.GlobalBool("verbose") {
 					logging.SetLevel(logrus.DebugLevel)
 				}
 				if c.NArg() != 2 {
@@ -2637,6 +2637,13 @@ func jsonValueToTreeInsertableValue(jsonValue string) (interface{}, error) {
 		if err != nil {
 			return nil, common.NewExitError("Invalid --set value format", codes.ErrorInvalidSetFormat)
 		}
+	} else if kind == reflect.Float64 {
+		// encoding/json decodes every number as float64. Let the JSON store decode it, which keeps integers.
+		branches, err := (&json.Store{}).LoadPlainFile([]byte(`{"value":` + jsonValue + `}`))
+		if err != nil {
+			return nil, common.NewExitError("Invalid --set value format", codes.ErrorInvalidSetFormat)
+		}
+		return branches[0][0].Value, nil
 	}
 	// Fix for #461
 	// Attempt conversion to TreeBranches to handle yaml multidoc. If conversion fails it's
