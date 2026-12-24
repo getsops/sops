@@ -199,6 +199,10 @@ func (store *Store) LoadPlainFile(in []byte) (sops.TreeBranches, error) {
 // EmitEncryptedFile returns encrypted INI file bytes corresponding to a sops.Tree
 // runtime object
 func (store *Store) EmitEncryptedFile(in sops.Tree) ([]byte, error) {
+	// Every document would get its own metadata, and such a file cannot be loaded again.
+	if len(in.Branches) != 1 {
+		return nil, fmt.Errorf("encrypted INI files must contain exactly one document, got %d", len(in.Branches))
+	}
 	branches, err := stores.SerializeMetadata(in, stores.MetadataOpts{
 		Flatten:        stores.MetadataFlattenBelowTop,
 		EscapeNewlines: true,

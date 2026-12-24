@@ -678,3 +678,17 @@ func TestComments(t *testing.T) {
 	assert.Nil(t, err)
 	assert.Equal(t, expected, string(out))
 }
+
+func TestEmitMultipleDocuments(t *testing.T) {
+	branches := sops.TreeBranches{
+		sops.TreeBranch{{Key: "a", Value: "1"}},
+		sops.TreeBranch{{Key: "b", Value: "2"}},
+	}
+	store := &Store{}
+	_, err := store.EmitPlainFile(branches)
+	assert.ErrorContains(t, err, "must contain exactly one document, got 2")
+	_, err = store.EmitPlainFile(nil)
+	assert.ErrorContains(t, err, "must contain exactly one document, got 0")
+	_, err = store.EmitEncryptedFile(sops.Tree{Branches: branches})
+	assert.ErrorContains(t, err, "must contain exactly one document, got 2")
+}

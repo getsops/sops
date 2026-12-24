@@ -88,6 +88,9 @@ func (store *Store) EmitEncryptedFile(in sops.Tree) ([]byte, error) {
 // EmitPlainFile returns the plaintext file's bytes corresponding to a sops
 // runtime object
 func (store *Store) EmitPlainFile(in sops.TreeBranches) ([]byte, error) {
+	if len(in) != 1 {
+		return nil, fmt.Errorf("dotenv files must contain exactly one document, got %d", len(in))
+	}
 	buffer := bytes.Buffer{}
 	for _, item := range in[0] {
 		if stores.IsComplexValue(item.Value) {
