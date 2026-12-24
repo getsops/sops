@@ -28,7 +28,8 @@ key1: value
 key1_a: value
 # ^ comment 1
 ---
-key2: value2`,
+key2: value2
+key3: aa bb cc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr ss tt uu vv ww xx yy zz aa bb cc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr ss tt uu vv ww xx yy zz`,
 			expectedBranches: &sops.TreeBranches{
 				sops.TreeBranch{
 					sops.TreeItem{
@@ -53,6 +54,10 @@ key2: value2`,
 						Key:   "key2",
 						Value: "value2",
 					},
+					sops.TreeItem{
+						Key:   "key3",
+						Value: "aa bb cc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr ss tt uu vv ww xx yy zz aa bb cc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr ss tt uu vv ww xx yy zz",
+					},
 				},
 			},
 			expectedOutput: ptr(`# comment 0
@@ -61,6 +66,7 @@ key1_a: value
 # ^ comment 1
 ---
 key2: value2
+key3: aa bb cc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr ss tt uu vv ww xx yy zz aa bb cc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr ss tt uu vv ww xx yy zz
 `),
 		},
 		{
@@ -736,6 +742,22 @@ func TestEmitValue(t *testing.T) {
 key1: value
 key1_a: value
 # ^ comment 1
+`,
+		},
+		{
+			name: "tree branch with long value",
+			input: sops.TreeBranch{
+				sops.TreeItem{
+					Key:   "key2",
+					Value: "value2",
+				},
+				sops.TreeItem{
+					Key:   "key3",
+					Value: "aa bb cc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr ss tt uu vv ww xx yy zz aa bb cc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr ss tt uu vv ww xx yy zz",
+				},
+			},
+			expectedOutput: `key2: value2
+key3: aa bb cc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr ss tt uu vv ww xx yy zz aa bb cc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr ss tt uu vv ww xx yy zz
 `,
 		},
 		{
