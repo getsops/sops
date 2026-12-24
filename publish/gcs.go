@@ -31,12 +31,13 @@ func (gcsd *GCSDestination) Upload(fileContents []byte, fileName string) error {
 		return err
 	}
 	wc := client.Bucket(gcsd.gcsBucket).Object(gcsd.gcsPrefix + fileName).NewWriter(ctx)
-	defer wc.Close()
-	_, err = wc.Write(fileContents)
-	if err != nil {
+	if _, err = wc.Write(fileContents); err != nil {
+		wc.Close()
 		return err
 	}
-	return nil
+	// The object is only stored once the writer is closed, so that is where
+	// most upload errors (for example missing permissions) show up.
+	return wc.Close()
 }
 
 // Returns NotImplementedError
