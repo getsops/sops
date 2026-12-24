@@ -14,12 +14,18 @@ key1: value
 key1_a: value
 # ^ comment 1
 ---
-key2: value2`)
+key2: value2
+key3: aa bb cc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr ss tt uu vv ww xx yy zz aa bb cc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr ss tt uu vv ww xx yy zz
+`)
 
 var PLAIN_0 = []byte(`# comment 0
 key1: value
 key1_a: value
 # ^ comment 1
+`)
+
+var PLAIN_1 = []byte(`key2: value2
+key3: aa bb cc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr ss tt uu vv ww xx yy zz aa bb cc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr ss tt uu vv ww xx yy zz
 `)
 
 var BRANCHES = sops.TreeBranches{
@@ -45,6 +51,10 @@ var BRANCHES = sops.TreeBranches{
 		sops.TreeItem{
 			Key:   "key2",
 			Value: "value2",
+		},
+		sops.TreeItem{
+			Key:   "key3",
+			Value: "aa bb cc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr ss tt uu vv ww xx yy zz aa bb cc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr ss tt uu vv ww xx yy zz",
 		},
 	},
 }
@@ -350,11 +360,15 @@ func TestComment6(t *testing.T) {
 }
 
 func TestEmitValue(t *testing.T) {
-	// First iteration: load and store
 	bytes, err := (&Store{}).EmitValue(BRANCHES[0])
 	assert.Nil(t, err)
 	assert.Equal(t, string(PLAIN_0), string(bytes))
 	assert.Equal(t, PLAIN_0, bytes)
+
+	bytes, err = (&Store{}).EmitValue(BRANCHES[1])
+	assert.Nil(t, err)
+	assert.Equal(t, string(PLAIN_1), string(bytes))
+	assert.Equal(t, PLAIN_1, bytes)
 }
 
 func TestComment7(t *testing.T) {

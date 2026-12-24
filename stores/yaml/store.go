@@ -486,12 +486,14 @@ func (store *Store) EmitEncryptedFile(in sops.Tree) ([]byte, error) {
 // sops.TreeBranches runtime object
 func (store *Store) EmitPlainFile(branches sops.TreeBranches) ([]byte, error) {
 	var b bytes.Buffer
-	e := yaml.NewEncoder(io.Writer(&b))
 	indent, err := store.getIndentation()
 	if err != nil {
 		return nil, err
 	}
-	e.SetIndent(indent)
+	d, err := yaml.NewDumper(io.Writer(&b), yaml.WithV3Defaults(), yaml.WithIndent(indent), yaml.WithLineWidth(-1))
+	if err != nil {
+		return nil, err
+	}
 	for _, branch := range branches {
 		// Document root
 		var doc = yaml.Node{}
@@ -505,12 +507,12 @@ func (store *Store) EmitPlainFile(branches sops.TreeBranches) ([]byte, error) {
 		}
 		doc.Content = append(doc.Content, &mapping)
 		// Encode YAML
-		err := e.Encode(&doc)
+		err := d.Dump(&doc)
 		if err != nil {
 			return nil, fmt.Errorf("Error encoding to YAML: %s", err)
 		}
 	}
-	e.Close()
+	d.Close()
 	return b.Bytes(), nil
 }
 
@@ -521,7 +523,17 @@ func (store *Store) EmitValue(v interface{}) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("Error encoding to YAML: %s", err)
 	}
-	return yaml.Marshal(n)
+	var b bytes.Buffer
+	d, err := yaml.NewDumper(io.Writer(&b), yaml.WithV3Defaults(), yaml.WithLineWidth(-1))
+	if err != nil {
+		return nil, err
+	}
+	err = d.Dump(n)
+	if err != nil {
+		return nil, fmt.Errorf("Error encoding to YAML: %s", err)
+	}
+	d.Close()
+	return b.Bytes(), nil
 }
 
 // EmitExample returns the bytes corresponding to an example complex tree
