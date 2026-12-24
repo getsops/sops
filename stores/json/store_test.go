@@ -192,6 +192,44 @@ func TestDecodeEmpty(t *testing.T) {
 	assert.Equal(t, "EOF", err.Error())
 }
 
+func TestLoadPlainFileIncomplete(t *testing.T) {
+	for _, in := range []string{
+		"{",
+		`{"a"`,
+		`{"a":`,
+		`{"a":1`,
+		`{"a":1,`,
+		`{"a":[1`,
+		`{"a":{"b":1}`,
+		`{"a":1,"b":[{"c":2}`,
+	} {
+		t.Run(in, func(t *testing.T) {
+			_, err := NewStore(&config.JSONStoreConfig{}).LoadPlainFile([]byte(in))
+			assert.ErrorContains(t, err, "unexpected EOF")
+		})
+	}
+}
+
+func TestLoadPlainFileTrailingData(t *testing.T) {
+	for _, in := range []string{
+		`{"a":1}{"b":2}`,
+		"{\"a\":1}\n{\"b\":2}\n",
+		`{"a":1}}`,
+		`{"a":1},`,
+		`{"a":1} // comment`,
+	} {
+		t.Run(in, func(t *testing.T) {
+			_, err := NewStore(&config.JSONStoreConfig{}).LoadPlainFile([]byte(in))
+			assert.ErrorContains(t, err, "more data after the end of the object")
+		})
+	}
+
+	// Trailing whitespace is fine.
+	branches, err := NewStore(&config.JSONStoreConfig{}).LoadPlainFile([]byte("{\"a\":1}\r\n\t \n"))
+	assert.NoError(t, err)
+	assert.Equal(t, sops.TreeBranches{sops.TreeBranch{sops.TreeItem{Key: "a", Value: 1}}}, branches)
+}
+
 func TestDecodeNestedJSONObject(t *testing.T) {
 	in := `{"foo": {"foo": "bar"}}`
 	expected := sops.TreeBranch{
