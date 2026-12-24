@@ -585,7 +585,7 @@ func IsComplexValue(v interface{}) bool {
 }
 
 // ValToString converts a simple value to a string.
-// It does not handle complex values (arrays and mappings).
+// It does not handle complex values (arrays and mappings) and nil.
 func ValToString(v interface{}) string {
 	switch v := v.(type) {
 	case float64:

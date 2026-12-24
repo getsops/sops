@@ -96,6 +96,8 @@ func (store *Store) EmitPlainFile(in sops.TreeBranches) ([]byte, error) {
 		var line string
 		if comment, ok := item.Key.(sops.Comment); ok {
 			line = fmt.Sprintf("#%s\n", comment.Value)
+		} else if item.Value == nil {
+			return nil, fmt.Errorf("cannot use null values in dotenv file; offending key %s", item.Key)
 		} else {
 			value, ok := item.Value.(string)
 			if !ok {
@@ -112,11 +114,18 @@ func (store *Store) EmitPlainFile(in sops.TreeBranches) ([]byte, error) {
 }
 
 // EmitValue returns a single value as bytes
-func (Store) EmitValue(v interface{}) ([]byte, error) {
-	if v == nil || stores.IsComplexValue(v) {
-		return nil, fmt.Errorf("the dotenv store only supports emitting simple values, got %T", v)
+func (store *Store) EmitValue(v interface{}) ([]byte, error) {
+	switch v := v.(type) {
+	case sops.TreeBranches:
+		return store.EmitPlainFile(v)
+	case sops.TreeBranch:
+		return store.EmitPlainFile(sops.TreeBranches{v})
+	default:
+		if v == nil || stores.IsComplexValue(v) {
+			return nil, fmt.Errorf("the dotenv store only supports emitting simple values, got %T", v)
+		}
+		return []byte(stores.ValToString(v)), nil
 	}
-	return []byte(stores.ValToString(v)), nil
 }
 
 // EmitExample returns the bytes corresponding to an example Flat Tree runtime object
