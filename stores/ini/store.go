@@ -2,7 +2,6 @@ package ini //import "github.com/getsops/sops/v3/stores/ini"
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -65,8 +64,14 @@ func (store Store) encodeTree(branches sops.TreeBranches) ([]byte, error) {
 						section.Comment += iniComment(comment.Value)
 						lastItemHasComment = true
 					}
+				} else if keyVal.Value == nil {
+					return nil, fmt.Errorf("cannot use null values in INI file; offending key %s", keyVal.Key)
 				} else {
-					lastItem, err = section.NewKey(keyVal.Key.(string), stores.ValToString(keyVal.Value))
+					key, ok := keyVal.Key.(string)
+					if !ok {
+						return nil, fmt.Errorf("cannot use non-string keys in INI files; offending key %q", keyVal.Key)
+					}
+					lastItem, err = section.NewKey(key, stores.ValToString(keyVal.Value))
 					if err != nil {
 						return nil, fmt.Errorf("Error encoding key: %s", err)
 					}
@@ -104,10 +109,6 @@ func (store Store) stripCommentChar(comment string) string {
 		comment = strings.TrimPrefix(strings.TrimPrefix(comment, "#"), " ")
 	}
 	return comment
-}
-
-func (store Store) iniFromTreeBranches(branches sops.TreeBranches) ([]byte, error) {
-	return store.encodeTree(branches)
 }
 
 func (store Store) treeBranchesFromIni(in []byte) (sops.TreeBranches, error) {
@@ -211,25 +212,26 @@ func (store *Store) EmitEncryptedFile(in sops.Tree) ([]byte, error) {
 
 // EmitPlainFile returns the plaintext INI file bytes corresponding to a sops.TreeBranches object
 func (store *Store) EmitPlainFile(in sops.TreeBranches) ([]byte, error) {
-	out, err := store.iniFromTreeBranches(in)
+	out, err := store.encodeTree(in)
 	if err != nil {
 		return nil, fmt.Errorf("Error marshaling to INI: %s", err)
 	}
 	return out, nil
 }
 
-func (store Store) encodeValue(v interface{}) ([]byte, error) {
+// EmitValue returns a single value encoded in a generic interface{} as bytes
+func (store *Store) EmitValue(v interface{}) ([]byte, error) {
 	switch v := v.(type) {
 	case sops.TreeBranches:
 		return store.encodeTree(v)
+	case sops.TreeBranch:
+		return store.encodeTree(sops.TreeBranches{v})
 	default:
-		return json.Marshal(v)
+		if v == nil || stores.IsComplexValue(v) {
+			return nil, fmt.Errorf("the INI store only supports emitting simple values, got %T", v)
+		}
+		return []byte(stores.ValToString(v)), nil
 	}
-}
-
-// EmitValue returns a single value encoded in a generic interface{} as bytes
-func (store *Store) EmitValue(v interface{}) ([]byte, error) {
-	return store.encodeValue(v)
 }
 
 // EmitExample returns the plaintext INI file bytes corresponding to the SimpleTree example

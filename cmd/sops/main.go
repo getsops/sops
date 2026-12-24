@@ -321,6 +321,9 @@ func main() {
 					if _, ok := item.Key.(sops.Comment); ok {
 						continue
 					}
+					if item.Value == nil {
+						return cli.NewExitError(fmt.Errorf("cannot use null values in environment; offending key %s", item.Key), codes.ErrorGeneric)
+					}
 					key, ok := item.Key.(string)
 					if !ok {
 						return cli.NewExitError(fmt.Errorf("cannot use non-string keys in environment, got %T", item.Key), codes.ErrorGeneric)
