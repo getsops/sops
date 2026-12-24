@@ -375,6 +375,20 @@ func TestUnmarshalMetadataFromNonSOPSFile(t *testing.T) {
 	assert.Equal(t, sops.MetadataNotFound, err)
 }
 
+func TestUnmarshalMetadataFromNonSOPSBinaryFile(t *testing.T) {
+	store := BinaryStore{}
+	for _, data := range []string{"", "plain text", "12345678\n", "[1]", `{"hello": 2}`} {
+		_, err := store.LoadEncryptedFile([]byte(data))
+		assert.Equal(t, sops.MetadataNotFound, err, "%q", data)
+	}
+
+	// A damaged or re-encoded encrypted file must not be reported as unencrypted.
+	for _, data := range []string{" \n\t{\"data\": \"ENC[", "\ufeff{}", "\xff\xfe{\x00", "\xfe\xff\x00{"} {
+		_, err := store.LoadEncryptedFile([]byte(data))
+		assert.ErrorContains(t, err, "Could not unmarshal input data", "%q", data)
+	}
+}
+
 func TestLoadJSONFormattedBinaryFile(t *testing.T) {
 	// This is JSON data, but we want SOPS to interpret it as binary,
 	// e.g. because the --input-type binary flag was provided.

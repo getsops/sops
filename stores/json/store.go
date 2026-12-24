@@ -49,7 +49,16 @@ func NewBinaryStore(c *config.JSONBinaryStoreConfig) *BinaryStore {
 
 // LoadEncryptedFile loads an encrypted json file onto a sops.Tree object
 func (store BinaryStore) LoadEncryptedFile(in []byte) (sops.Tree, error) {
-	return store.store.LoadEncryptedFile(in)
+	// An encrypted binary file is a JSON object, so other input is plain data.
+	// The JSON parser gets damaged objects, and input with a byte order mark: it
+	// may be an encrypted file that an editor or PowerShell saved again.
+	trimmed := bytes.TrimSpace(in)
+	for _, prefix := range []string{"{", "\xef\xbb\xbf", "\xff\xfe", "\xfe\xff"} {
+		if bytes.HasPrefix(trimmed, []byte(prefix)) {
+			return store.store.LoadEncryptedFile(in)
+		}
+	}
+	return sops.Tree{}, sops.MetadataNotFound
 }
 
 // LoadPlainFile loads a plaintext json file onto a sops.Tree encapsulated
