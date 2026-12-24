@@ -80,8 +80,8 @@ func extract(tree *sops.Tree, path []interface{}, outputStore sops.Store) (outpu
 		return nil, fmt.Errorf("error truncating tree: %s", err)
 	}
 	if newBranch, ok := v.(sops.TreeBranch); ok {
-		tree.Branches[0] = newBranch
-		decrypted, err := outputStore.EmitPlainFile(tree.Branches)
+		// Emit only the extracted part, not the other documents of the file.
+		decrypted, err := outputStore.EmitPlainFile(sops.TreeBranches{newBranch})
 		if errors.Is(err, json.BinaryStoreEmitPlainError) {
 			err = fmt.Errorf("%s\n\n%s", err.Error(), notBinaryHint)
 		}
