@@ -588,6 +588,8 @@ func IsComplexValue(v interface{}) bool {
 // It does not handle complex values (arrays and mappings).
 func ValToString(v interface{}) string {
 	switch v := v.(type) {
+	case nil:
+		return ""
 	case float64:
 		result := strconv.FormatFloat(v, 'G', -1, 64)
 		// If the result can be confused with an integer, make sure we have at least one decimal digit

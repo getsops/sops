@@ -72,6 +72,18 @@ func TestEmitPlainFile(t *testing.T) {
 	assert.Equal(t, PLAIN, bytes)
 }
 
+func TestEmitPlainFileNull(t *testing.T) {
+	branches := sops.TreeBranches{
+		sops.TreeBranch{
+			sops.TreeItem{Key: "FOO", Value: nil},
+			sops.TreeItem{Key: "BAR", Value: "hello"},
+		},
+	}
+	bytes, err := (&Store{}).EmitPlainFile(branches)
+	assert.Nil(t, err)
+	assert.Equal(t, "FOO=\nBAR=hello\n", string(bytes))
+}
+
 func TestEmitValueString(t *testing.T) {
 	bytes, err := (&Store{}).EmitValue("hello")
 	assert.Nil(t, err)

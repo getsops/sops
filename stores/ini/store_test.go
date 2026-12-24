@@ -281,3 +281,28 @@ bar = 2
 	// encrypted INI file comments, therefore we have to live with it I guess... :(
 	assert.Equal(t, string(out), string(outAgain))
 }
+
+func TestEmitPlainFileNull(t *testing.T) {
+	branches := sops.TreeBranches{
+		sops.TreeBranch{
+			sops.TreeItem{
+				Key: "foo",
+				Value: sops.TreeBranch{
+					sops.TreeItem{Key: "bar", Value: nil},
+					sops.TreeItem{Key: "baz", Value: "hello"},
+				},
+			},
+		},
+	}
+	out, err := (&Store{}).EmitPlainFile(branches)
+	assert.Nil(t, err)
+
+	branches, err = (&Store{}).LoadPlainFile(out)
+	assert.Nil(t, err)
+	section := branches[0][len(branches[0])-1]
+	assert.Equal(t, "foo", section.Key)
+	assert.Equal(t, sops.TreeBranch{
+		sops.TreeItem{Key: "bar", Value: ""},
+		sops.TreeItem{Key: "baz", Value: "hello"},
+	}, section.Value)
+}
