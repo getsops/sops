@@ -260,6 +260,10 @@ func main() {
 					Usage: "run command in the current process instead of in a child process",
 				},
 				cli.StringFlag{
+					Name:  "input-type",
+					Usage: "currently ini, json, yaml, dotenv and binary are supported. If not set, sops will use the file's extension to determine the type",
+				},
+				cli.StringFlag{
 					Name:   "decryption-order",
 					Usage:  "comma separated list of decryption key types",
 					EnvVar: "SOPS_DECRYPTION_ORDER",
@@ -292,7 +296,7 @@ func main() {
 					Cipher:                    aes.NewCipher(),
 					KeyServices:               svcs,
 					DecryptionOrder:           order,
-					IgnoreMAC:                 c.Bool("ignore-mac"),
+					IgnoreMAC:                 false,
 					AcceptUnencryptedComments: c.Bool("accept-unencrypted-comments"),
 				}
 
@@ -412,7 +416,7 @@ func main() {
 					Cipher:                    aes.NewCipher(),
 					KeyServices:               svcs,
 					DecryptionOrder:           order,
-					IgnoreMAC:                 c.Bool("ignore-mac"),
+					IgnoreMAC:                 false,
 					AcceptUnencryptedComments: c.Bool("accept-unencrypted-comments"),
 				}
 
