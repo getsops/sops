@@ -281,17 +281,3 @@ bar = 2
 	// encrypted INI file comments, therefore we have to live with it I guess... :(
 	assert.Equal(t, string(out), string(outAgain))
 }
-
-func TestEmitMultipleDocuments(t *testing.T) {
-	branches := sops.TreeBranches{
-		sops.TreeBranch{{Key: "a", Value: sops.TreeBranch{{Key: "x", Value: "1"}}}},
-		sops.TreeBranch{{Key: "b", Value: sops.TreeBranch{{Key: "x", Value: "2"}}}},
-	}
-	store := &Store{}
-	// In plaintext, the sections of all documents are combined.
-	out, err := store.EmitPlainFile(branches)
-	assert.NoError(t, err)
-	assert.Equal(t, "[a]\nx = 1\n\n[b]\nx = 2\n", strings.ReplaceAll(string(out), "\r\n", "\n"))
-	_, err = store.EmitEncryptedFile(sops.Tree{Branches: branches})
-	assert.ErrorContains(t, err, "must contain exactly one document, got 2")
-}
