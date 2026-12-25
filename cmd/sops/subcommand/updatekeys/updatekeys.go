@@ -47,7 +47,7 @@ func updateFile(opts Opts) error {
 	if err != nil {
 		return err
 	}
-	store, err := common.StoreForPathOrFormat(sc, opts.InputPath, opts.InputType)
+	store, err := common.DefaultStoreForPathOrFormat(sc, opts.InputPath, opts.InputType)
 	if err != nil {
 		return fmt.Errorf("invalid --input-type: %w", err)
 	}

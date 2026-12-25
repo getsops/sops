@@ -2455,7 +2455,7 @@ func inputStore(context *cli.Context, path string) (common.Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	store, err := common.StoreForPathOrFormat(storesConf, path, context.String("input-type"))
+	store, err := common.DefaultStoreForPathOrFormat(storesConf, path, context.String("input-type"))
 	if err != nil {
 		return nil, fmt.Errorf("invalid --input-type: %w", err)
 	}
@@ -2474,7 +2474,7 @@ func outputStore(context *cli.Context, path string) (common.Store, error) {
 		storesConf.JSONBinary.Indent = indent
 	}
 
-	store, err := common.StoreForPathOrFormat(storesConf, path, context.String("output-type"))
+	store, err := common.DefaultStoreForPathOrFormat(storesConf, path, context.String("output-type"))
 	if err != nil {
 		return nil, fmt.Errorf("invalid --output-type: %w", err)
 	}
