@@ -1307,12 +1307,12 @@ func TestSetChecked(t *testing.T) {
 		expected string
 	}{
 		{nil, "must not be empty"},
-		{[]interface{}{0}, "expected a string key, got '0'"},
-		{[]interface{}{"map", 0}, "expected a string key, got '0'"},
-		{[]interface{}{"list", 1, 3}, "expected a string key, got '3'"},
-		{[]interface{}{"list", "foo"}, "expected an integer index, got 'foo'"},
-		{[]interface{}{"list", "foo", "bar"}, "expected an integer index, got 'foo'"},
-		{[]interface{}{"empty", "foo"}, "expected an integer index, got 'foo'"},
+		{[]interface{}{0}, "expected a string key, got 0"},
+		{[]interface{}{"map", 0}, "expected a string key, got 0"},
+		{[]interface{}{"list", 1, 3}, "expected a string key, got 3"},
+		{[]interface{}{"list", "foo"}, `expected an integer index, got "foo"`},
+		{[]interface{}{"list", "foo", "bar"}, `expected an integer index, got "foo"`},
+		{[]interface{}{"empty", "foo"}, `expected an integer index, got "foo"`},
 	} {
 		branch := newBranch()
 		set, changed, err := branch.SetChecked(test.path, "value")

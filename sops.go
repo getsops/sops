@@ -241,13 +241,13 @@ func set(branch interface{}, path []interface{}, value interface{}) (interface{}
 		// Not found, need to add the next path entry to the branch
 		newBranch, ok := valueFromPathAndLeaf(path, value).(TreeBranch)
 		if !ok {
-			return branch, false, fmt.Errorf("Unsupported index type: %T for map, expected a string key, got '%v'", path[0], path[0])
+			return branch, false, fmt.Errorf("Unsupported index type: %T for map, expected a string key, got %v", path[0], path[0])
 		}
 		return append(branch, newBranch[0]), true, nil
 	case []interface{}:
 		index, ok := path[0].(int)
 		if !ok {
-			return branch, false, fmt.Errorf("Unsupported index type: %T for list, expected an integer index, got '%v'", path[0], path[0])
+			return branch, false, fmt.Errorf("Unsupported index type: %T for list, expected an integer index, got %q", path[0], path[0])
 		}
 		position := indexInSlice(branch, index)
 		if len(path) == 1 {
@@ -314,7 +314,7 @@ func unset(branch interface{}, path []interface{}) (interface{}, error) {
 	case []interface{}:
 		position, ok := path[0].(int)
 		if !ok {
-			return nil, fmt.Errorf("Unsupported index type: %T for list, expected an integer index, got '%v'", path[0], path[0])
+			return nil, fmt.Errorf("Unsupported index type: %T for list, expected an integer index, got %q", path[0], path[0])
 		}
 		position = indexInSlice(branch, position)
 		if position >= len(branch) {
