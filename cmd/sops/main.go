@@ -1977,6 +1977,9 @@ func main() {
 		if c.Bool("no-clobber") && (isSetMode || isEditMode) {
 			return toExitError(errors.New("Cannot use --no-clobber in set or edit mode"))
 		}
+		if c.String("output") != "" && (isSetMode || isEditMode) {
+			return common.NewExitError("Error: cannot use --output in set or edit mode, since these modify the file in place", codes.ErrorConflictingParameters)
+		}
 		err := checkFileFlags(c.Bool("no-clobber"), c.String("output-mode"), c.Bool("in-place"), c.String("output") != "" || isEditMode || isSetMode)
 		if err != nil {
 			return toExitError(err)
