@@ -331,6 +331,11 @@ func extractMasterKeys(group keyGroup) (sops.KeyGroup, error) {
 		keyGroup = append(keyGroup, pgp.NewMasterKeyFromFingerprint(k))
 	}
 	for _, k := range group.KMS {
+		for name, value := range k.Context {
+			if value == nil {
+				return nil, fmt.Errorf("value for %q in the encryption context of KMS key %q must be a string, not null", name, k.Arn)
+			}
+		}
 		keyGroup = append(keyGroup, kms.NewMasterKeyWithProfile(k.Arn, k.Role, k.Context, k.AwsProfile))
 	}
 	for _, k := range group.GCPKMS {
@@ -518,12 +523,14 @@ func parseDestinationRuleForFile(conf *configFile, filePath string, kmsEncryptio
 				rule = &dRule.RecreationRule
 				break
 			}
-			if r.PathRegex != "" {
-				if match, _ := regexp.MatchString(r.PathRegex, filePath); match {
-					dRule = &r
-					rule = &dRule.RecreationRule
-					break
-				}
+			reg, err := regexp.Compile(r.PathRegex)
+			if err != nil {
+				return nil, fmt.Errorf("can not compile regexp: %w", err)
+			}
+			if reg.MatchString(filePath) {
+				dRule = &r
+				rule = &dRule.RecreationRule
+				break
 			}
 		}
 	}

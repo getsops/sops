@@ -22,8 +22,11 @@ import (
 	"github.com/getsops/sops/v3/hckms"
 	"github.com/getsops/sops/v3/hcvault"
 	"github.com/getsops/sops/v3/kms"
+	"github.com/getsops/sops/v3/logging"
 	"github.com/getsops/sops/v3/pgp"
 )
+
+var log = logging.NewLogger("STORES")
 
 const (
 	// SopsMetadataKey is the key used to store SOPS metadata at in SOPS encrypted files.
@@ -394,6 +397,11 @@ func (kmsKey *kmskey) toInternal() (*kms.MasterKey, error) {
 	if err != nil {
 		return nil, err
 	}
+	for name, value := range kmsKey.Context {
+		if value == nil {
+			return nil, fmt.Errorf("value for %q in the encryption context of KMS key %q must be a string, not null", name, kmsKey.Arn)
+		}
+	}
 	return &kms.MasterKey{
 		Role:              kmsKey.Role,
 		EncryptionContext: kmsKey.Context,
@@ -603,5 +611,13 @@ func ValToString(v interface{}) string {
 		return v.String()
 	default:
 		return fmt.Sprintf("%v", v)
+	}
+}
+
+// WarnAboutDroppedDocuments logs a warning if branches has more than one
+// document. It is meant for formats that only support a single document.
+func WarnAboutDroppedDocuments(format string, branches sops.TreeBranches) {
+	if len(branches) > 1 {
+		log.Warnf("%s files can only contain one document. Only the first of the %d documents is written.", format, len(branches))
 	}
 }

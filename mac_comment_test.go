@@ -56,3 +56,30 @@ func TestMACWithCommentInSequence(t *testing.T) {
 	assert.True(t, ok)
 	assert.Equal(t, "commented", comment.Value)
 }
+
+// TestInlineCommentRoundTrip checks that encrypting and decrypting a comment
+// keeps the information that it is on the same line as a value.
+func TestInlineCommentRoundTrip(t *testing.T) {
+	branches := func() sops.TreeBranches {
+		return sops.TreeBranches{
+			sops.TreeBranch{
+				sops.TreeItem{Key: sops.Comment{Value: " above"}, Value: nil},
+				sops.TreeItem{Key: sops.Comment{Value: " inline", Inline: true}, Value: nil},
+				sops.TreeItem{Key: "foo", Value: "bar"},
+				sops.TreeItem{Key: "map", Value: sops.TreeBranch{
+					sops.TreeItem{Key: sops.Comment{Value: " nested", Inline: true}, Value: nil},
+					sops.TreeItem{Key: "baz", Value: "bam"},
+				}},
+			},
+		}
+	}
+	tree := sops.Tree{Branches: branches(), Metadata: sops.Metadata{}}
+	cipher := aes.NewCipher()
+	key := bytes.Repeat([]byte{'k'}, 32)
+
+	_, err := tree.Encrypt(key, cipher)
+	assert.NoError(t, err)
+	_, err = tree.Decrypt(key, cipher)
+	assert.NoError(t, err)
+	assert.Equal(t, branches(), tree.Branches)
+}

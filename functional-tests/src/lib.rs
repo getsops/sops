@@ -1898,6 +1898,81 @@ bar: |-
         );
     }
 
+    #[test]
+    fn exec_env_input_type() {
+        // The file extension does not tell that this is YAML
+        let file_path = prepare_temp_file("test_exec_env_input_type.txt", b"foo: bar");
+        assert!(
+            Command::new(SOPS_BINARY_PATH)
+                .arg("encrypt")
+                .arg("-i")
+                .arg("--input-type")
+                .arg("yaml")
+                .arg("--output-type")
+                .arg("yaml")
+                .arg(file_path.clone())
+                .output()
+                .expect("Error running sops")
+                .status
+                .success(),
+            "sops didn't exit successfully"
+        );
+        let output = Command::new(SOPS_BINARY_PATH)
+            .arg("exec-env")
+            .arg("--input-type")
+            .arg("yaml")
+            .arg(file_path.clone())
+            .arg("echo $foo")
+            .output()
+            .expect("Error running sops");
+        println!(
+            "stdout: {}, stderr: {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(output.status.success(), "sops didn't exit successfully");
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "bar\n");
+    }
+
+    #[test]
+    fn test_output_with_set_and_edit() {
+        let file_path = prepare_temp_file("test_output_with_set_and_edit.yaml", b"foo: bar");
+        let output_path = Path::join(TMP_DIR.path(), "output_set_and_edit.sops.yaml");
+        assert!(
+            Command::new(SOPS_BINARY_PATH)
+                .arg("encrypt")
+                .arg("-i")
+                .arg(file_path.clone())
+                .output()
+                .expect("Error running sops")
+                .status
+                .success(),
+            "SOPS failed to encrypt a file"
+        );
+        let before = std::fs::read(&file_path).expect("couldn't read input file");
+
+        for args in [&["--set", r#"["foo"] "new""#][..], &[]] {
+            let output = Command::new(SOPS_BINARY_PATH)
+                .env("SOPS_EDITOR", "true")
+                .args(args)
+                .arg("--output")
+                .arg(&output_path)
+                .arg(file_path.clone())
+                .output()
+                .expect("Error running sops");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                !output.status.success() && stderr.contains("cannot use --output"),
+                "SOPS did not reject --output with {:?}; stderr: {:?}",
+                args,
+                stderr
+            );
+            assert!(!output_path.exists(), "SOPS wrote the output file");
+            let after = std::fs::read(&file_path).expect("couldn't read input file");
+            assert_eq!(before, after, "SOPS modified the input file");
+        }
+    }
+
     fn umask(umask: u32) {
         #[cfg(target_family = "unix")]
         unsafe {

@@ -260,6 +260,10 @@ func main() {
 					Usage: "run command in the current process instead of in a child process",
 				},
 				cli.StringFlag{
+					Name:  "input-type",
+					Usage: "currently ini, json, yaml, dotenv and binary are supported. If not set, sops will use the file's extension to determine the type",
+				},
+				cli.StringFlag{
 					Name:   "decryption-order",
 					Usage:  "comma separated list of decryption key types",
 					EnvVar: "SOPS_DECRYPTION_ORDER",
@@ -292,7 +296,7 @@ func main() {
 					Cipher:                    aes.NewCipher(),
 					KeyServices:               svcs,
 					DecryptionOrder:           order,
-					IgnoreMAC:                 c.Bool("ignore-mac"),
+					IgnoreMAC:                 false,
 					AcceptUnencryptedComments: c.Bool("accept-unencrypted-comments"),
 				}
 
@@ -412,7 +416,7 @@ func main() {
 					Cipher:                    aes.NewCipher(),
 					KeyServices:               svcs,
 					DecryptionOrder:           order,
-					IgnoreMAC:                 c.Bool("ignore-mac"),
+					IgnoreMAC:                 false,
 					AcceptUnencryptedComments: c.Bool("accept-unencrypted-comments"),
 				}
 
@@ -681,6 +685,7 @@ func main() {
 						pgpFps := c.StringSlice("pgp")
 						kmsArns := c.StringSlice("kms")
 						gcpKmses := c.StringSlice("gcp-kms")
+						hckmsKeyIDs := c.StringSlice("hckms")
 						vaultURIs := c.StringSlice("hc-vault-transit")
 						azkvs := c.StringSlice("azure-kv")
 						ageRecipients := c.StringSlice("age")
@@ -697,27 +702,33 @@ func main() {
 						for _, kms := range gcpKmses {
 							group = append(group, gcpkms.NewMasterKeyFromResourceID(kms))
 						}
+						for _, keyID := range hckmsKeyIDs {
+							keys, err := hckms.NewMasterKeyFromKeyIDString(keyID)
+							if err != nil {
+								return toExitError(err)
+							}
+							for _, key := range keys {
+								group = append(group, key)
+							}
+						}
 						for _, uri := range vaultURIs {
 							k, err := hcvault.NewMasterKeyFromURI(uri)
 							if err != nil {
-								log.WithError(err).Error("Failed to add key")
-								continue
+								return toExitError(err)
 							}
 							group = append(group, k)
 						}
 						for _, url := range azkvs {
 							k, err := azkv.NewMasterKeyFromURL(url)
 							if err != nil {
-								log.WithError(err).Error("Failed to add key")
-								continue
+								return toExitError(err)
 							}
 							group = append(group, k)
 						}
 						for _, recipient := range ageRecipients {
 							keys, err := age.MasterKeysFromRecipients(recipient)
 							if err != nil {
-								log.WithError(err).Error("Failed to add key")
-								continue
+								return toExitError(err)
 							}
 							for _, key := range keys {
 								group = append(group, key)
@@ -1977,6 +1988,9 @@ func main() {
 		if c.Bool("no-clobber") && (isSetMode || isEditMode) {
 			return toExitError(errors.New("Cannot use --no-clobber in set or edit mode"))
 		}
+		if c.String("output") != "" && (isSetMode || isEditMode) {
+			return common.NewExitError("Error: cannot use --output in set or edit mode, since these modify the file in place", codes.ErrorConflictingParameters)
+		}
 		err := checkFileFlags(c.Bool("no-clobber"), c.String("output-mode"), c.Bool("in-place"), c.String("output") != "" || isEditMode || isSetMode)
 		if err != nil {
 			return toExitError(err)
@@ -2452,7 +2466,11 @@ func inputStore(context *cli.Context, path string) (common.Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	return common.DefaultStoreForPathOrFormat(storesConf, path, context.String("input-type")), nil
+	store, err := common.DefaultStoreForPathOrFormat(storesConf, path, context.String("input-type"))
+	if err != nil {
+		return nil, fmt.Errorf("invalid --input-type: %w", err)
+	}
+	return store, nil
 }
 
 func outputStore(context *cli.Context, path string) (common.Store, error) {
@@ -2467,7 +2485,11 @@ func outputStore(context *cli.Context, path string) (common.Store, error) {
 		storesConf.JSONBinary.Indent = indent
 	}
 
-	return common.DefaultStoreForPathOrFormat(storesConf, path, context.String("output-type")), nil
+	store, err := common.DefaultStoreForPathOrFormat(storesConf, path, context.String("output-type"))
+	if err != nil {
+		return nil, fmt.Errorf("invalid --output-type: %w", err)
+	}
+	return store, nil
 }
 
 func parseTreePath(arg string) ([]interface{}, error) {
