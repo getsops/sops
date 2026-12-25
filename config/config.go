@@ -331,6 +331,11 @@ func extractMasterKeys(group keyGroup) (sops.KeyGroup, error) {
 		keyGroup = append(keyGroup, pgp.NewMasterKeyFromFingerprint(k))
 	}
 	for _, k := range group.KMS {
+		for name, value := range k.Context {
+			if value == nil {
+				return nil, fmt.Errorf("value for %q in the encryption context of KMS key %q must be a string, not null", name, k.Arn)
+			}
+		}
 		keyGroup = append(keyGroup, kms.NewMasterKeyWithProfile(k.Arn, k.Role, k.Context, k.AwsProfile))
 	}
 	for _, k := range group.GCPKMS {

@@ -24,3 +24,18 @@ func TestValToString(t *testing.T) {
 	assert.Equal(t, "2025-01-02T03:04:05Z", ValToString(ts))
 	assert.Equal(t, "a string", ValToString("a string"))
 }
+
+func TestKMSContextWithNullValue(t *testing.T) {
+	value := "baz"
+	key := kmskey{
+		Arn:       "foo",
+		CreatedAt: "2025-01-02T03:04:05Z",
+		Context:   map[string]*string{"bar": &value},
+	}
+	_, err := key.toInternal()
+	assert.NoError(t, err)
+
+	key.Context["bam"] = nil
+	_, err = key.toInternal()
+	assert.ErrorContains(t, err, `value for "bam" in the encryption context of KMS key "foo" must be a string, not null`)
+}
