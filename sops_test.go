@@ -1262,6 +1262,61 @@ func TestSetArrayNonLeaf(t *testing.T) {
 	}, set)
 }
 
+func TestCheckSetPath(t *testing.T) {
+	branch := TreeBranch{
+		TreeItem{Key: "scalar", Value: "a"},
+		TreeItem{Key: "null", Value: nil},
+		TreeItem{Key: "empty", Value: []interface{}{}},
+		TreeItem{Key: "map", Value: TreeBranch{
+			TreeItem{Key: "x", Value: 1},
+			TreeItem{Key: 5, Value: "integer key"},
+		}},
+		TreeItem{Key: "list", Value: []interface{}{
+			Comment{Value: "comment"},
+			"one",
+			TreeBranch{TreeItem{Key: "k", Value: "v"}},
+		}},
+	}
+	for _, path := range [][]interface{}{
+		{"scalar"},
+		{"scalar", "new"},
+		{"scalar", 0},
+		{"null", "new"},
+		{"new"},
+		{"new", 0, "new"},
+		{"empty", 0},
+		{"map", "x"},
+		{"map", 5},
+		{"map", "new", 0},
+		{"list", 0},
+		{"list", 1, "k"},
+		{"list", 7, "new"},
+	} {
+		assert.NoError(t, branch.CheckSetPath(path), "path %v", path)
+	}
+	for _, test := range []struct {
+		path     []interface{}
+		expected string
+	}{
+		{nil, "must not be empty"},
+		{[]interface{}{0}, "expected a string key, got '0'"},
+		{[]interface{}{"map", 0}, "expected a string key, got '0'"},
+		{[]interface{}{"list", 1, 3}, "expected a string key, got '3'"},
+		{[]interface{}{"list", "foo"}, "expected an integer index, got 'foo'"},
+		{[]interface{}{"list", "foo", "bar"}, "expected an integer index, got 'foo'"},
+		{[]interface{}{"empty", "foo"}, "expected an integer index, got 'foo'"},
+	} {
+		assert.ErrorContains(t, branch.CheckSetPath(test.path), test.expected, "path %v", test.path)
+	}
+}
+
+func TestUnsetEmptyPath(t *testing.T) {
+	branch := TreeBranch{TreeItem{Key: "foo", Value: "bar"}}
+	unset, err := branch.Unset(nil)
+	assert.ErrorContains(t, err, "must not be empty")
+	assert.Nil(t, unset)
+}
+
 func TestUnsetKeyRootLeaf(t *testing.T) {
 	branch := TreeBranch{
 		TreeItem{

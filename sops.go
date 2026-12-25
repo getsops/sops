@@ -266,6 +266,44 @@ func (branch TreeBranch) Set(path []interface{}, value interface{}) (TreeBranch,
 	return v.(TreeBranch), changed
 }
 
+// CheckSetPath returns an error if Set cannot store a value at the specified
+// path: if the path is empty, uses a string to index a list, or uses an integer
+// that is not an existing key to index a map. Parts of the path that do not
+// exist yet are fine, since Set creates them.
+func (branch TreeBranch) CheckSetPath(path []interface{}) error {
+	if len(path) == 0 {
+		return fmt.Errorf("The path must not be empty")
+	}
+	var current interface{} = branch
+	for _, component := range path {
+		switch node := current.(type) {
+		case TreeBranch:
+			i := slices.IndexFunc(node, func(item TreeItem) bool { return item.Key == component })
+			if i < 0 {
+				if index, ok := component.(int); ok {
+					return fmt.Errorf("Unsupported index type: %T for map, expected a string key, got '%v'", index, index)
+				}
+				return nil
+			}
+			current = node[i].Value
+		case []interface{}:
+			index, ok := component.(int)
+			if !ok {
+				return fmt.Errorf("Unsupported index type: %T for list, expected an integer index, got '%v'", component, component)
+			}
+			position := indexInSlice(node, index)
+			if position >= len(node) {
+				return nil
+			}
+			current = node[position]
+		default:
+			// Set replaces the value with a new map or list
+			return nil
+		}
+	}
+	return nil
+}
+
 func unset(branch interface{}, path []interface{}) (interface{}, error) {
 	switch branch := branch.(type) {
 	case TreeBranch:
@@ -310,6 +348,9 @@ func unset(branch interface{}, path []interface{}) (interface{}, error) {
 
 // Unset removes a value on a given tree from the specified path
 func (branch TreeBranch) Unset(path []interface{}) (TreeBranch, error) {
+	if len(path) == 0 {
+		return nil, fmt.Errorf("The path must not be empty")
+	}
 	v, err := unset(branch, path)
 	if err != nil {
 		return nil, err

@@ -49,6 +49,10 @@ func set(opts setOpts) ([]byte, bool, error) {
 		return nil, false, err
 	}
 
+	if err := tree.Branches[0].CheckSetPath(opts.TreePath); err != nil {
+		return nil, false, err
+	}
+
 	// Set the value
 	var changed bool
 	tree.Branches[0], changed = tree.Branches[0].Set(opts.TreePath, opts.Value)
