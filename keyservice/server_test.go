@@ -79,3 +79,8 @@ func TestKmsKeyToMasterKey(t *testing.T) {
 		})
 	}
 }
+
+func TestAgeKeyToString(t *testing.T) {
+	key := &Key{KeyType: &Key_AgeKey{AgeKey: &AgeKey{Recipient: "age1abc"}}}
+	assert.Equal(t, "age key with recipient age1abc", keyToString(key))
+}
