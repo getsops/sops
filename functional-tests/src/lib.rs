@@ -2145,4 +2145,53 @@ bar: |-
             stderr
         );
     }
+
+    #[test]
+    fn test_ini_emit_once() {
+        let process = Command::new(SOPS_BINARY_PATH)
+            .arg("encrypt")
+            .arg("--filename-override")
+            .arg("test.yaml")
+            .arg("--output-type")
+            .arg("ini")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("Error running sops");
+        write_to_stdin(
+            &process,
+            b"sec1:
+  foo: bar
+---
+sec2:
+  baz: bam
+",
+        );
+        let output_enc = process.wait_with_output().expect("Failed to wait on sops");
+        assert!(output_enc.status.success(), "sops didn't exit successfully");
+
+        let process = Command::new(SOPS_BINARY_PATH)
+            .arg("decrypt")
+            .arg("--filename-override")
+            .arg("test.ini")
+            .arg("--output-type")
+            .arg("ini")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("Error running sops");
+        write_to_stdin(&process, &output_enc.stdout);
+        let output = process.wait_with_output().expect("Failed to wait on sops");
+        assert!(output.status.success(), "sops didn't exit successfully");
+        let dec_ini = &String::from_utf8_lossy(&output.stdout);
+        assert_eq!(
+            dec_ini,
+            "[sec1]
+foo = bar
+
+[sec2]
+baz = bam
+"
+        );
+    }
 }

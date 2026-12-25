@@ -77,7 +77,8 @@ func (store *Store) LoadPlainFile(in []byte) (sops.TreeBranches, error) {
 // runtime object
 func (store *Store) EmitEncryptedFile(in sops.Tree) ([]byte, error) {
 	branches, err := stores.SerializeMetadata(in, stores.MetadataOpts{
-		Flatten: stores.MetadataFlattenFull,
+		Flatten:      stores.MetadataFlattenFull,
+		EmitOnlyOnce: true,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("Error marshaling metadata: %s", err)
