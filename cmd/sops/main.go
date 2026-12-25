@@ -685,6 +685,7 @@ func main() {
 						pgpFps := c.StringSlice("pgp")
 						kmsArns := c.StringSlice("kms")
 						gcpKmses := c.StringSlice("gcp-kms")
+						hckmsKeyIDs := c.StringSlice("hckms")
 						vaultURIs := c.StringSlice("hc-vault-transit")
 						azkvs := c.StringSlice("azure-kv")
 						ageRecipients := c.StringSlice("age")
@@ -701,27 +702,33 @@ func main() {
 						for _, kms := range gcpKmses {
 							group = append(group, gcpkms.NewMasterKeyFromResourceID(kms))
 						}
+						for _, keyID := range hckmsKeyIDs {
+							keys, err := hckms.NewMasterKeyFromKeyIDString(keyID)
+							if err != nil {
+								return toExitError(err)
+							}
+							for _, key := range keys {
+								group = append(group, key)
+							}
+						}
 						for _, uri := range vaultURIs {
 							k, err := hcvault.NewMasterKeyFromURI(uri)
 							if err != nil {
-								log.WithError(err).Error("Failed to add key")
-								continue
+								return toExitError(err)
 							}
 							group = append(group, k)
 						}
 						for _, url := range azkvs {
 							k, err := azkv.NewMasterKeyFromURL(url)
 							if err != nil {
-								log.WithError(err).Error("Failed to add key")
-								continue
+								return toExitError(err)
 							}
 							group = append(group, k)
 						}
 						for _, recipient := range ageRecipients {
 							keys, err := age.MasterKeysFromRecipients(recipient)
 							if err != nil {
-								log.WithError(err).Error("Failed to add key")
-								continue
+								return toExitError(err)
 							}
 							for _, key := range keys {
 								group = append(group, key)
