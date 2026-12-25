@@ -50,15 +50,13 @@ func NewBinaryStore(c *config.JSONBinaryStoreConfig) *BinaryStore {
 // LoadEncryptedFile loads an encrypted json file onto a sops.Tree object
 func (store BinaryStore) LoadEncryptedFile(in []byte) (sops.Tree, error) {
 	// An encrypted binary file is a JSON object, so other input is plain data.
-	// The JSON parser gets damaged objects, and input with a byte order mark: it
-	// may be an encrypted file that an editor or PowerShell saved again.
-	trimmed := bytes.TrimSpace(in)
-	for _, prefix := range []string{"{", "\xef\xbb\xbf", "\xff\xfe", "\xfe\xff"} {
-		if bytes.HasPrefix(trimmed, []byte(prefix)) {
-			return store.store.LoadEncryptedFile(in)
-		}
+	// If createJSONDecoder returns an error, the file does not contain a JSON
+	// object so we can inform the caller that no metadata was found.
+	_, err := store.store.createJSONDecoder(in)
+	if err != nil {
+		return sops.Tree{}, sops.MetadataNotFound
 	}
-	return sops.Tree{}, sops.MetadataNotFound
+	return store.store.LoadEncryptedFile(in)
 }
 
 // LoadPlainFile loads a plaintext json file onto a sops.Tree encapsulated
@@ -202,7 +200,6 @@ func (store Store) treeItemFromJSONDecoder(dec *json.Decoder) (sops.TreeItem, er
 		item.Value = v
 	}
 	return item, nil
-
 }
 
 func (store Store) treeBranchFromJSONDecoder(dec *json.Decoder) (sops.TreeBranch, error) {
@@ -286,7 +283,9 @@ func (store Store) jsonFromTreeBranch(branch sops.TreeBranch) ([]byte, error) {
 	return store.reindentJSON(out)
 }
 
-func (store Store) treeBranchFromJSON(in []byte) (sops.TreeBranch, error) {
+// createJSONDecoder creates a JSON decoder and ensures that the JSON
+// parsed starts with a JSON object.
+func (store Store) createJSONDecoder(in []byte) (*json.Decoder, error) {
 	dec := json.NewDecoder(bytes.NewReader(in))
 	// Decode numbers as json.Number instead of the default float64, then
 	// normalize each to int/float64 (see normalizeJSONNumber). The default
@@ -306,6 +305,14 @@ func (store Store) treeBranchFromJSON(in []byte) (sops.TreeBranch, error) {
 			v = value
 		}
 		return nil, fmt.Errorf("SOPS only supports JSON files with a top-level object (starting with '{'), not other JSON types. Got %#v of type %T instead", v, v)
+	}
+	return dec, nil
+}
+
+func (store Store) treeBranchFromJSON(in []byte) (sops.TreeBranch, error) {
+	dec, err := store.createJSONDecoder(in)
+	if err != nil {
+		return nil, err
 	}
 	return store.treeBranchFromJSONDecoder(dec)
 }
