@@ -4,10 +4,13 @@ import (
 	"os"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/urfave/cli"
 
 	"github.com/getsops/sops/v3"
 	"github.com/getsops/sops/v3/age"
+	"github.com/getsops/sops/v3/cmd/sops/codes"
 	"github.com/getsops/sops/v3/cmd/sops/subcommand/groups"
 )
 
@@ -94,6 +97,39 @@ func TestGroupsDelete(t *testing.T) {
 				require.NotEqual(t, string(before), string(after))
 			}
 			require.Equal(t, "secret: value\n", decryptTestFile(t, path))
+		})
+	}
+}
+
+func TestGroupsReportWhyDecryptionFailed(t *testing.T) {
+	isolateAgeEnvironment(t)
+	first, second := newTestAgeKey(t), newTestAgeKey(t)
+	path := encryptTestFile(t, "secret: value\n", []sops.KeyGroup{{first}, {second}})
+	t.Setenv(age.SopsAgeKeyEnv, "")
+	other := newTestAgeKey(t)
+
+	store := testYAMLStore()
+	for name, err := range map[string]error{
+		"add": groups.Add(groups.AddOpts{
+			InputPath:   path,
+			InputStore:  store,
+			OutputStore: store,
+			Group:       sops.KeyGroup{other},
+			KeyServices: testKeyServices(),
+		}),
+		"delete": groups.Delete(groups.DeleteOpts{
+			InputPath:   path,
+			InputStore:  store,
+			OutputStore: store,
+			Group:       1,
+			KeyServices: testKeyServices(),
+		}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			var exitErr *cli.ExitError
+			require.ErrorAs(t, err, &exitErr)
+			assert.Equal(t, codes.CouldNotRetrieveKey, exitErr.ExitCode())
+			assert.Contains(t, exitErr.Error(), first.Recipient)
 		})
 	}
 }
