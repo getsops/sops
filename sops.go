@@ -215,55 +215,82 @@ func indexInSlice(slice []interface{}, index int) int {
 	return len(slice)
 }
 
-func set(branch interface{}, path []interface{}, value interface{}) (interface{}, bool) {
+// set sets a value in branch for the specified path. If it returns an error,
+// branch is not modified.
+func set(branch interface{}, path []interface{}, value interface{}) (interface{}, bool, error) {
+	if len(path) == 0 {
+		return branch, false, fmt.Errorf("The path must not be empty")
+	}
 	switch branch := branch.(type) {
 	case TreeBranch:
 		for i, item := range branch {
 			if item.Key == path[0] {
-				var changed bool
 				if len(path) == 1 {
-					changed = !equals(branch[i].Value, value)
+					changed := !equals(item.Value, value)
 					branch[i].Value = value
-				} else {
-					branch[i].Value, changed = set(item.Value, path[1:], value)
+					return branch, changed, nil
 				}
-				return branch, changed
+				newValue, changed, err := set(item.Value, path[1:], value)
+				if err != nil {
+					return branch, false, err
+				}
+				branch[i].Value = newValue
+				return branch, changed, nil
 			}
 		}
 		// Not found, need to add the next path entry to the branch
-		value := valueFromPathAndLeaf(path, value)
-		if newBranch, ok := value.(TreeBranch); ok && len(newBranch) > 0 {
-			return append(branch, newBranch[0]), true
+		newBranch, ok := valueFromPathAndLeaf(path, value).(TreeBranch)
+		if !ok {
+			return branch, false, fmt.Errorf("Unsupported index type: %T for map, expected a string key, got %v", path[0], path[0])
 		}
-		return branch, true
+		return append(branch, newBranch[0]), true, nil
 	case []interface{}:
-		position := indexInSlice(branch, path[0].(int))
-		var changed bool
+		index, ok := path[0].(int)
+		if !ok {
+			return branch, false, fmt.Errorf("Unsupported index type: %T for list, expected an integer index, got %q", path[0], path[0])
+		}
+		position := indexInSlice(branch, index)
 		if len(path) == 1 {
 			if position >= len(branch) {
-				return append(branch, value), true
+				return append(branch, value), true, nil
 			}
-			changed = !equals(branch[position], value)
+			changed := !equals(branch[position], value)
 			branch[position] = value
-		} else {
-			if position >= len(branch) {
-				branch = append(branch, valueFromPathAndLeaf(path[1:], value))
-				changed = true
-			} else {
-				branch[position], changed = set(branch[position], path[1:], value)
-			}
+			return branch, changed, nil
 		}
-		return branch, changed
+		if position >= len(branch) {
+			return append(branch, valueFromPathAndLeaf(path[1:], value)), true, nil
+		}
+		newValue, changed, err := set(branch[position], path[1:], value)
+		if err != nil {
+			return branch, false, err
+		}
+		branch[position] = newValue
+		return branch, changed, nil
 	default:
 		newValue := valueFromPathAndLeaf(path, value)
-		return newValue, !equals(branch, newValue)
+		return newValue, !equals(branch, newValue), nil
 	}
 }
 
-// Set sets a value on a given tree for the specified path
+// Set sets a value on a given tree for the specified path. If the value cannot
+// be set, the tree is returned unchanged.
+//
+// Deprecated: use SetChecked() instead, which reports errors.
 func (branch TreeBranch) Set(path []interface{}, value interface{}) (TreeBranch, bool) {
-	v, changed := set(branch, path, value)
+	v, changed, _ := set(branch, path, value)
 	return v.(TreeBranch), changed
+}
+
+// SetChecked sets a value on a given tree for the specified path. It returns
+// an error if the path is empty, uses a string to index a list, or uses an
+// integer that is not an existing key to index a map.
+func (branch TreeBranch) SetChecked(path []interface{}, value interface{}) (TreeBranch, bool, error) {
+	v, changed, err := set(branch, path, value)
+	if err != nil {
+		return nil, false, err
+	}
+	return v.(TreeBranch), changed, nil
 }
 
 func unset(branch interface{}, path []interface{}) (interface{}, error) {
@@ -287,7 +314,7 @@ func unset(branch interface{}, path []interface{}) (interface{}, error) {
 	case []interface{}:
 		position, ok := path[0].(int)
 		if !ok {
-			return nil, fmt.Errorf("Unsupported index type: %T for list, expected an integer index, got '%v'", path[0], path[0])
+			return nil, fmt.Errorf("Unsupported index type: %T for list, expected an integer index, got %q", path[0], path[0])
 		}
 		position = indexInSlice(branch, position)
 		if position >= len(branch) {
@@ -310,6 +337,9 @@ func unset(branch interface{}, path []interface{}) (interface{}, error) {
 
 // Unset removes a value on a given tree from the specified path
 func (branch TreeBranch) Unset(path []interface{}) (TreeBranch, error) {
+	if len(path) == 0 {
+		return nil, fmt.Errorf("The path must not be empty")
+	}
 	v, err := unset(branch, path)
 	if err != nil {
 		return nil, err
