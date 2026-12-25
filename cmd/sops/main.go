@@ -678,50 +678,12 @@ func main() {
 						if err != nil {
 							return toExitError(err)
 						}
-						pgpFps := c.StringSlice("pgp")
-						kmsArns := c.StringSlice("kms")
-						gcpKmses := c.StringSlice("gcp-kms")
-						vaultURIs := c.StringSlice("hc-vault-transit")
-						azkvs := c.StringSlice("azure-kv")
-						ageRecipients := c.StringSlice("age")
 						if c.NArg() != 0 {
 							return common.NewExitError(fmt.Errorf("error: no positional arguments allowed"), codes.ErrorGeneric)
 						}
-						var group sops.KeyGroup
-						for _, fp := range pgpFps {
-							group = append(group, pgp.NewMasterKeyFromFingerprint(fp))
-						}
-						for _, arn := range kmsArns {
-							group = append(group, kms.NewMasterKeyFromArn(arn, kms.ParseKMSContext(c.String("encryption-context")), c.String("aws-profile")))
-						}
-						for _, kms := range gcpKmses {
-							group = append(group, gcpkms.NewMasterKeyFromResourceID(kms))
-						}
-						for _, uri := range vaultURIs {
-							k, err := hcvault.NewMasterKeyFromURI(uri)
-							if err != nil {
-								log.WithError(err).Error("Failed to add key")
-								continue
-							}
-							group = append(group, k)
-						}
-						for _, url := range azkvs {
-							k, err := azkv.NewMasterKeyFromURL(url)
-							if err != nil {
-								log.WithError(err).Error("Failed to add key")
-								continue
-							}
-							group = append(group, k)
-						}
-						for _, recipient := range ageRecipients {
-							keys, err := age.MasterKeysFromRecipients(recipient)
-							if err != nil {
-								log.WithError(err).Error("Failed to add key")
-								continue
-							}
-							for _, key := range keys {
-								group = append(group, key)
-							}
+						group, err := newKeyGroup(c)
+						if err != nil {
+							return toExitError(err)
 						}
 						inputStore, err := inputStore(c, c.String("file"))
 						if err != nil {
@@ -2504,6 +2466,54 @@ func parseTreePath(arg string) ([]interface{}, error) {
 		}
 	}
 	return path, nil
+}
+
+// newKeyGroup returns the key group described by the key flags of the
+// "groups add" subcommand.
+func newKeyGroup(c *cli.Context) (sops.KeyGroup, error) {
+	var group sops.KeyGroup
+	for _, fp := range c.StringSlice("pgp") {
+		group = append(group, pgp.NewMasterKeyFromFingerprint(fp))
+	}
+	for _, arn := range c.StringSlice("kms") {
+		group = append(group, kms.NewMasterKeyFromArn(arn, kms.ParseKMSContext(c.String("encryption-context")), c.String("aws-profile")))
+	}
+	for _, resourceID := range c.StringSlice("gcp-kms") {
+		group = append(group, gcpkms.NewMasterKeyFromResourceID(resourceID))
+	}
+	for _, keyID := range c.StringSlice("hckms") {
+		keys, err := hckms.NewMasterKeyFromKeyIDString(keyID)
+		if err != nil {
+			return nil, err
+		}
+		for _, key := range keys {
+			group = append(group, key)
+		}
+	}
+	for _, uri := range c.StringSlice("hc-vault-transit") {
+		key, err := hcvault.NewMasterKeyFromURI(uri)
+		if err != nil {
+			return nil, err
+		}
+		group = append(group, key)
+	}
+	for _, url := range c.StringSlice("azure-kv") {
+		key, err := azkv.NewMasterKeyFromURL(url)
+		if err != nil {
+			return nil, err
+		}
+		group = append(group, key)
+	}
+	for _, recipient := range c.StringSlice("age") {
+		keys, err := age.MasterKeysFromRecipients(recipient)
+		if err != nil {
+			return nil, err
+		}
+		for _, key := range keys {
+			group = append(group, key)
+		}
+	}
+	return group, nil
 }
 
 func keyGroups(c *cli.Context, file string, optionalConfig *config.Config) ([]sops.KeyGroup, error) {
