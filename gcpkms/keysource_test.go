@@ -38,6 +38,9 @@ func TestMasterKeysFromResourceIDString(t *testing.T) {
 	if k2.ResourceID != expectedResourceID2 {
 		t.Errorf("ResourceID mismatch. Expected %s, found %s", expectedResourceID2, k2.ResourceID)
 	}
+
+	// Empty items are skipped
+	assert.Len(t, MasterKeysFromResourceIDString(s+", "), 2)
 }
 
 func TestTokenSource_ApplyToMasterKey(t *testing.T) {

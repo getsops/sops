@@ -195,6 +195,9 @@ func TestMasterKeysFromArnString(t *testing.T) {
 	expectedArn2 := "arn:aws:kms:ap-southeast-1:656532927350:key/9006a8aa-0fa6-4c14-930e-a2dfb916de1d"
 	assert.Equal(t, expectedArn2, k2.Arn)
 	assert.Empty(t, k2.Role)
+
+	// Empty items are skipped
+	assert.Len(t, MasterKeysFromArnString(s+", ", nil, "foo"), 2)
 }
 
 func TestParseKMSContext(t *testing.T) {

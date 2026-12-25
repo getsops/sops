@@ -106,6 +106,9 @@ func MasterKeysFromFingerprintString(fingerprint string) []*MasterKey {
 		return keys
 	}
 	for _, s := range strings.Split(fingerprint, ",") {
+		if strings.TrimSpace(s) == "" {
+			continue
+		}
 		keys = append(keys, NewMasterKeyFromFingerprint(s))
 	}
 	return keys
