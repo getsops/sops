@@ -365,11 +365,11 @@ func main() {
 				},
 				cli.StringFlag{
 					Name:  "input-type",
-					Usage: "currently ini, json, yaml, dotenv and binary are supported. If not set, sops will use the file's extension to determine the type",
+					Usage: "currently ini, json, xml, yaml, dotenv and binary are supported. If not set, sops will use the file's extension to determine the type",
 				},
 				cli.StringFlag{
 					Name:  "output-type",
-					Usage: "currently ini, json, yaml, dotenv and binary are supported. If not set, sops will use the input file's extension to determine the output format",
+					Usage: "currently ini, json, xml, yaml, dotenv and binary are supported. If not set, sops will use the input file's extension to determine the output format",
 				},
 				cli.StringFlag{
 					Name:  "filename",
@@ -580,7 +580,7 @@ func main() {
 			Flags: []cli.Flag{
 				cli.StringFlag{
 					Name:  "input-type",
-					Usage: "currently ini, json, yaml, dotenv and binary are supported. If not set, sops will use the file's extension to determine the type",
+					Usage: "currently ini, json, xml, yaml, dotenv and binary are supported. If not set, sops will use the file's extension to determine the type",
 				},
 			},
 			Action: func(c *cli.Context) error {
@@ -814,7 +814,7 @@ func main() {
 				},
 				cli.StringFlag{
 					Name:  "input-type",
-					Usage: "currently ini, json, yaml, dotenv and binary are supported. If not set, sops will use the file's extension to determine the type",
+					Usage: "currently ini, json, xml, yaml, dotenv and binary are supported. If not set, sops will use the file's extension to determine the type",
 				},
 				outputMode,
 			}, keyserviceFlags),
@@ -890,11 +890,11 @@ func main() {
 				},
 				cli.StringFlag{
 					Name:  "input-type",
-					Usage: "currently json, yaml, dotenv, ini and binary are supported. If not set, sops will use the file's extension to determine the type",
+					Usage: "currently json, yaml, xml, dotenv, ini and binary are supported. If not set, sops will use the file's extension to determine the type",
 				},
 				cli.StringFlag{
 					Name:  "output-type",
-					Usage: "currently json, yaml, dotenv, ini and binary are supported. If not set, sops will use the input file's extension to determine the output format",
+					Usage: "currently json, yaml, xml, dotenv, ini and binary are supported. If not set, sops will use the input file's extension to determine the output format",
 				},
 				cli.BoolFlag{
 					Name:  "ignore-mac",
@@ -1052,11 +1052,11 @@ func main() {
 				},
 				cli.StringFlag{
 					Name:  "input-type",
-					Usage: "currently json, yaml, dotenv, ini and binary are supported. If not set, sops will use the file's extension to determine the type",
+					Usage: "currently json, yaml, xml, dotenv, ini and binary are supported. If not set, sops will use the file's extension to determine the type",
 				},
 				cli.StringFlag{
 					Name:  "output-type",
-					Usage: "currently json, yaml, dotenv, ini and binary are supported. If not set, sops will use the input file's extension to determine the output format",
+					Usage: "currently json, yaml, xml, dotenv, ini and binary are supported. If not set, sops will use the input file's extension to determine the output format",
 				},
 				cli.StringFlag{
 					Name:  "unencrypted-suffix",
@@ -1195,11 +1195,11 @@ func main() {
 				},
 				cli.StringFlag{
 					Name:  "input-type",
-					Usage: "currently json, yaml, dotenv, ini and binary are supported. If not set, sops will use the file's extension to determine the type",
+					Usage: "currently json, yaml, xml, dotenv, ini and binary are supported. If not set, sops will use the file's extension to determine the type",
 				},
 				cli.StringFlag{
 					Name:  "output-type",
-					Usage: "currently json, yaml, dotenv, ini and binary are supported. If not set, sops will use the input file's extension to determine the output format",
+					Usage: "currently json, yaml, xml, dotenv, ini and binary are supported. If not set, sops will use the input file's extension to determine the output format",
 				},
 				cli.StringFlag{
 					Name:  "encryption-context",
@@ -1392,11 +1392,11 @@ func main() {
 				},
 				cli.StringFlag{
 					Name:  "input-type",
-					Usage: "currently json, yaml, dotenv, ini and binary are supported. If not set, sops will use the file's extension to determine the type",
+					Usage: "currently json, yaml, xml, dotenv, ini and binary are supported. If not set, sops will use the file's extension to determine the type",
 				},
 				cli.StringFlag{
 					Name:  "output-type",
-					Usage: "currently json, yaml, dotenv, ini and binary are supported. If not set, sops will use the input file's extension to determine the output format",
+					Usage: "currently json, yaml, xml, dotenv, ini and binary are supported. If not set, sops will use the input file's extension to determine the output format",
 				},
 				cli.StringFlag{
 					Name:  "unencrypted-suffix",
@@ -1520,11 +1520,11 @@ func main() {
 			Flags: concatFlags([]cli.Flag{
 				cli.StringFlag{
 					Name:  "input-type",
-					Usage: "currently json, yaml, dotenv, ini and binary are supported. If not set, sops will use the file's extension to determine the type",
+					Usage: "currently json, yaml, xml, dotenv, ini and binary are supported. If not set, sops will use the file's extension to determine the type",
 				},
 				cli.StringFlag{
 					Name:  "output-type",
-					Usage: "currently json, yaml, dotenv, ini and binary are supported. If not set, sops will use the input file's extension to determine the output format",
+					Usage: "currently json, yaml, xml, dotenv, ini and binary are supported. If not set, sops will use the input file's extension to determine the output format",
 				},
 				cli.BoolFlag{
 					Name:  "value-file",
@@ -1658,11 +1658,11 @@ func main() {
 			Flags: concatFlags([]cli.Flag{
 				cli.StringFlag{
 					Name:  "input-type",
-					Usage: "currently json, yaml, dotenv, ini and binary are supported. If not set, sops will use the file's extension to determine the type",
+					Usage: "currently json, yaml, xml, dotenv, ini and binary are supported. If not set, sops will use the file's extension to determine the type",
 				},
 				cli.StringFlag{
 					Name:  "output-type",
-					Usage: "currently json, yaml, dotenv, ini and binary are supported. If not set, sops will use the input file's extension to determine the output format",
+					Usage: "currently json, yaml, xml, dotenv, ini and binary are supported. If not set, sops will use the input file's extension to determine the output format",
 				},
 				cli.IntFlag{
 					Name:  "shamir-secret-sharing-threshold",
@@ -1819,11 +1819,11 @@ func main() {
 		},
 		cli.StringFlag{
 			Name:  "input-type",
-			Usage: "currently json, yaml, dotenv, ini and binary are supported. If not set, sops will use the file's extension to determine the type",
+			Usage: "currently json, yaml, xml, dotenv, ini and binary are supported. If not set, sops will use the file's extension to determine the type",
 		},
 		cli.StringFlag{
 			Name:  "output-type",
-			Usage: "currently json, yaml, dotenv, ini and binary are supported. If not set, sops will use the input file's extension to determine the output format",
+			Usage: "currently json, yaml, xml, dotenv, ini and binary are supported. If not set, sops will use the input file's extension to determine the output format",
 		},
 		cli.BoolFlag{
 			Name:  "show-master-keys, s",
@@ -2465,6 +2465,7 @@ func outputStore(context *cli.Context, path string) (common.Store, error) {
 		storesConf.YAML.Indent = indent
 		storesConf.JSON.Indent = indent
 		storesConf.JSONBinary.Indent = indent
+		storesConf.XML.Indent = indent
 	}
 
 	return common.DefaultStoreForPathOrFormat(storesConf, path, context.String("output-type")), nil
