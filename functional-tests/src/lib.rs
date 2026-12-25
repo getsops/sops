@@ -1899,6 +1899,42 @@ bar: |-
     }
 
     #[test]
+    fn exec_env_input_type() {
+        // The file extension does not tell that this is YAML
+        let file_path = prepare_temp_file("test_exec_env_input_type.txt", b"foo: bar");
+        assert!(
+            Command::new(SOPS_BINARY_PATH)
+                .arg("encrypt")
+                .arg("-i")
+                .arg("--input-type")
+                .arg("yaml")
+                .arg("--output-type")
+                .arg("yaml")
+                .arg(file_path.clone())
+                .output()
+                .expect("Error running sops")
+                .status
+                .success(),
+            "sops didn't exit successfully"
+        );
+        let output = Command::new(SOPS_BINARY_PATH)
+            .arg("exec-env")
+            .arg("--input-type")
+            .arg("yaml")
+            .arg(file_path.clone())
+            .arg("echo $foo")
+            .output()
+            .expect("Error running sops");
+        println!(
+            "stdout: {}, stderr: {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(output.status.success(), "sops didn't exit successfully");
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "bar\n");
+    }
+
+    #[test]
     fn test_output_with_set_and_edit() {
         let file_path = prepare_temp_file("test_output_with_set_and_edit.yaml", b"foo: bar");
         let output_path = Path::join(TMP_DIR.path(), "output_set_and_edit.sops.yaml");

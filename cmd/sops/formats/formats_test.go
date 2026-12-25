@@ -37,3 +37,15 @@ func TestFormatForPathOrString(t *testing.T) {
 	assert.Equal(t, Ini, FormatForPathOrString("/path/to/foobar.yml", "ini"))
 	assert.Equal(t, Binary, FormatForPathOrString("/path/to/foobar.yml", "binary"))
 }
+
+func TestFormatOrErrorForPathOrString(t *testing.T) {
+	for _, format := range []string{"", "binary", "dotenv", "ini", "json", "yaml"} {
+		result, err := FormatOrErrorForPathOrString("/path/to/foobar.json", format)
+		assert.NoError(t, err, "format %q", format)
+		assert.Equal(t, FormatForPathOrString("/path/to/foobar.json", format), result, "format %q", format)
+	}
+	for _, format := range []string{"foo", "yml", "YAML", " "} {
+		_, err := FormatOrErrorForPathOrString("/path/to/foobar.json", format)
+		assert.ErrorContains(t, err, "unsupported type", "format %q", format)
+	}
+}

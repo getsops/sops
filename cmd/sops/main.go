@@ -260,6 +260,10 @@ func main() {
 					Usage: "run command in the current process instead of in a child process",
 				},
 				cli.StringFlag{
+					Name:  "input-type",
+					Usage: "currently ini, json, yaml, dotenv and binary are supported. If not set, sops will use the file's extension to determine the type",
+				},
+				cli.StringFlag{
 					Name:   "decryption-order",
 					Usage:  "comma separated list of decryption key types",
 					EnvVar: "SOPS_DECRYPTION_ORDER",
@@ -292,7 +296,7 @@ func main() {
 					Cipher:                    aes.NewCipher(),
 					KeyServices:               svcs,
 					DecryptionOrder:           order,
-					IgnoreMAC:                 c.Bool("ignore-mac"),
+					IgnoreMAC:                 false,
 					AcceptUnencryptedComments: c.Bool("accept-unencrypted-comments"),
 				}
 
@@ -412,7 +416,7 @@ func main() {
 					Cipher:                    aes.NewCipher(),
 					KeyServices:               svcs,
 					DecryptionOrder:           order,
-					IgnoreMAC:                 c.Bool("ignore-mac"),
+					IgnoreMAC:                 false,
 					AcceptUnencryptedComments: c.Bool("accept-unencrypted-comments"),
 				}
 
@@ -2462,7 +2466,11 @@ func inputStore(context *cli.Context, path string) (common.Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	return common.DefaultStoreForPathOrFormat(storesConf, path, context.String("input-type")), nil
+	store, err := common.DefaultStoreForPathOrFormat(storesConf, path, context.String("input-type"))
+	if err != nil {
+		return nil, fmt.Errorf("invalid --input-type: %w", err)
+	}
+	return store, nil
 }
 
 func outputStore(context *cli.Context, path string) (common.Store, error) {
@@ -2477,7 +2485,11 @@ func outputStore(context *cli.Context, path string) (common.Store, error) {
 		storesConf.JSONBinary.Indent = indent
 	}
 
-	return common.DefaultStoreForPathOrFormat(storesConf, path, context.String("output-type")), nil
+	store, err := common.DefaultStoreForPathOrFormat(storesConf, path, context.String("output-type"))
+	if err != nil {
+		return nil, fmt.Errorf("invalid --output-type: %w", err)
+	}
+	return store, nil
 }
 
 func parseTreePath(arg string) ([]interface{}, error) {
