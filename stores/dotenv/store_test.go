@@ -1,11 +1,13 @@
 package dotenv
 
 import (
+	"bytes"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/getsops/sops/v3"
+	"github.com/getsops/sops/v3/logging"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -139,4 +141,23 @@ func TestHasSopsTopLevelKey(t *testing.T) {
 		},
 	})
 	assert.Equal(t, ok, true)
+}
+
+func TestEmitMultipleDocuments(t *testing.T) {
+	var logs bytes.Buffer
+	logger := logging.Loggers["STORES"]
+	defer logger.SetOutput(logger.Out)
+	logger.SetOutput(&logs)
+
+	store := &Store{}
+	branches := sops.TreeBranches{sops.TreeBranch{{Key: "a", Value: "1"}}}
+	single, err := store.EmitPlainFile(branches)
+	assert.NoError(t, err)
+	assert.Empty(t, logs.String())
+
+	branches = append(branches, sops.TreeBranch{{Key: "b", Value: "2"}})
+	out, err := store.EmitPlainFile(branches)
+	assert.NoError(t, err)
+	assert.Equal(t, string(single), string(out))
+	assert.Contains(t, logs.String(), "Only the first of the 2 documents is written")
 }
