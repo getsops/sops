@@ -194,6 +194,8 @@ func editTreeImpl(tmpfile *os.File, tmpfileName string, opts editOpts, tree *sop
 		return createError(err)
 	}
 
+	oldKeyGroups, oldShamirThreshold := tree.Metadata.KeyGroups, tree.Metadata.ShamirThreshold
+
 	// Let the user edit the file
 	err = runEditorUntilOk(runEditorUntilOkOpts{
 		InputStore:     opts.InputStore,
@@ -204,6 +206,18 @@ func editTreeImpl(tmpfile *os.File, tmpfileName string, opts editOpts, tree *sop
 		Tree:           tree})
 	if err != nil {
 		return createError(err)
+	}
+
+	// If the user changed the master keys, the data key has to be encrypted again
+	keysChanged := tree.Metadata.ShamirThreshold != oldShamirThreshold
+	for _, diff := range common.DiffKeyGroups(oldKeyGroups, tree.Metadata.KeyGroups, false) {
+		keysChanged = keysChanged || len(diff.Added) > 0 || len(diff.Removed) > 0
+	}
+	if keysChanged {
+		errs := tree.Metadata.UpdateMasterKeysWithKeyServices(dataKey, opts.KeyServices)
+		if len(errs) > 0 {
+			return createError(common.NewExitError(fmt.Sprintf("Error encrypting the data key with one or more master keys: %s", errs), codes.CouldNotRetrieveKey))
+		}
 	}
 
 	// Encrypt the file
