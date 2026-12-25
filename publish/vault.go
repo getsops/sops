@@ -80,9 +80,15 @@ func (vaultd *VaultDestination) UploadUnencrypted(data map[string]interface{}, f
 	if err != nil {
 		log.Warnf("Cannot check if destination secret already exists in %s. New version will be created even if the data has not been changed.", secretsPath)
 	}
-	if existingSecret != nil && cmp.Equal(data, existingSecret.Data["data"]) {
-		log.Infof("Secret in %s is already up-to-date.\n", secretsPath)
-		return nil
+	if existingSecret != nil {
+		var existingData interface{} = existingSecret.Data
+		if vaultd.kvVersion == 2 {
+			existingData = existingSecret.Data["data"]
+		}
+		if cmp.Equal(data, existingData) {
+			log.Infof("Secret in %s is already up-to-date.\n", secretsPath)
+			return nil
+		}
 	}
 
 	secretsData := make(map[string]interface{})
