@@ -260,6 +260,14 @@ func main() {
 					Usage: "run command in the current process instead of in a child process",
 				},
 				cli.StringFlag{
+					Name:  "input-type",
+					Usage: "currently ini, json, yaml, dotenv and binary are supported. If not set, sops will use the file's extension to determine the type",
+				},
+				cli.BoolFlag{
+					Name:  "ignore-mac",
+					Usage: "ignore Message Authentication Code during decryption",
+				},
+				cli.StringFlag{
 					Name:   "decryption-order",
 					Usage:  "comma separated list of decryption key types",
 					EnvVar: "SOPS_DECRYPTION_ORDER",
@@ -374,6 +382,10 @@ func main() {
 				cli.StringFlag{
 					Name:  "filename",
 					Usage: fmt.Sprintf("filename for the temporary file (default: %s)", exec.FallbackFilename),
+				},
+				cli.BoolFlag{
+					Name:  "ignore-mac",
+					Usage: "ignore Message Authentication Code during decryption",
 				},
 				cli.StringFlag{
 					Name:   "decryption-order",

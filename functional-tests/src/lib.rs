@@ -1899,6 +1899,67 @@ bar: |-
     }
 
     #[test]
+    fn exec_input_type_and_ignore_mac() {
+        // The file extension does not tell that this is YAML
+        let file_path =
+            prepare_temp_file("test_exec_flags.txt", b"foo: bar\nbar_unencrypted: one\n");
+        assert!(
+            Command::new(SOPS_BINARY_PATH)
+                .arg("encrypt")
+                .arg("-i")
+                .arg("--input-type")
+                .arg("yaml")
+                .arg("--output-type")
+                .arg("yaml")
+                .arg(file_path.clone())
+                .output()
+                .expect("Error running sops")
+                .status
+                .success(),
+            "sops didn't exit successfully"
+        );
+        // Changing an unencrypted value makes the MAC invalid
+        let encrypted = std::fs::read_to_string(&file_path).expect("couldn't read file");
+        std::fs::write(
+            &file_path,
+            encrypted.replace("bar_unencrypted: one", "bar_unencrypted: two"),
+        )
+        .expect("couldn't write file");
+
+        for (subcommand, command, expected) in [
+            ("exec-env", "echo $foo $bar_unencrypted", "bar two\n"),
+            ("exec-file", "cat {}", "foo: bar\nbar_unencrypted: two\n"),
+        ] {
+            let run = |extra_args: &[&str]| {
+                let mut sops = Command::new(SOPS_BINARY_PATH);
+                sops.arg(subcommand).arg("--input-type").arg("yaml");
+                if subcommand == "exec-file" {
+                    sops.arg("--output-type").arg("yaml");
+                }
+                let output = sops
+                    .args(extra_args)
+                    .arg(file_path.clone())
+                    .arg(command)
+                    .output()
+                    .expect("Error running sops");
+                println!(
+                    "{}: stdout: {}, stderr: {}",
+                    subcommand,
+                    String::from_utf8_lossy(&output.stdout),
+                    String::from_utf8_lossy(&output.stderr)
+                );
+                output
+            };
+            let output = run(&[]);
+            assert!(!output.status.success(), "sops accepted an invalid MAC");
+            assert!(String::from_utf8_lossy(&output.stderr).contains("MAC mismatch"));
+            let output = run(&["--ignore-mac"]);
+            assert!(output.status.success(), "sops didn't exit successfully");
+            assert_eq!(String::from_utf8_lossy(&output.stdout), expected);
+        }
+    }
+
+    #[test]
     fn test_output_with_set_and_edit() {
         let file_path = prepare_temp_file("test_output_with_set_and_edit.yaml", b"foo: bar");
         let output_path = Path::join(TMP_DIR.path(), "output_set_and_edit.sops.yaml");
