@@ -107,11 +107,22 @@ func Run(opts Opts) error {
 			}
 
 			tree.Metadata = sops.Metadata{
-				KeyGroups:         conf.KeyGroups,
-				UnencryptedSuffix: conf.UnencryptedSuffix,
-				EncryptedSuffix:   conf.EncryptedSuffix,
-				Version:           version.Version,
-				ShamirThreshold:   conf.ShamirThreshold,
+				KeyGroups:               conf.KeyGroups,
+				UnencryptedSuffix:       conf.UnencryptedSuffix,
+				EncryptedSuffix:         conf.EncryptedSuffix,
+				UnencryptedRegex:        conf.UnencryptedRegex,
+				EncryptedRegex:          conf.EncryptedRegex,
+				UnencryptedCommentRegex: conf.UnencryptedCommentRegex,
+				EncryptedCommentRegex:   conf.EncryptedCommentRegex,
+				MACOnlyEncrypted:        conf.MACOnlyEncrypted,
+				Version:                 version.Version,
+				ShamirThreshold:         conf.ShamirThreshold,
+			}
+			// Same default as when encrypting a file. Files without any of these settings
+			// are decrypted with the default suffix, so it also has to be used here.
+			if conf.UnencryptedSuffix == "" && conf.EncryptedSuffix == "" && conf.UnencryptedRegex == "" &&
+				conf.EncryptedRegex == "" && conf.UnencryptedCommentRegex == "" && conf.EncryptedCommentRegex == "" {
+				tree.Metadata.UnencryptedSuffix = sops.DefaultUnencryptedSuffix
 			}
 
 			dataKey, errs := tree.GenerateDataKeyWithKeyServices(opts.KeyServices)
