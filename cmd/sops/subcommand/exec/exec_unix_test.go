@@ -4,8 +4,10 @@
 package exec
 
 import (
+	"fmt"
 	"os"
 	"os/user"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -112,4 +114,22 @@ func TestExecWithEnvPristineIncludesUserEnv(t *testing.T) {
 		Pristine:  true,
 	})
 	require.NoError(t, err, "child should have HOME even with --pristine when --user is set")
+}
+
+func TestExecWithFileFilenameInDirectory(t *testing.T) {
+	for _, fifo := range []bool{false, true} {
+		t.Run(fmt.Sprintf("fifo=%v", fifo), func(t *testing.T) {
+			out := filepath.Join(t.TempDir(), "out")
+			err := ExecWithFile(ExecOpts{
+				Command:   `case "{}" in */sub/dir/secret.yaml) cat "{}" > "` + out + `";; esac`,
+				Plaintext: []byte("hello"),
+				Fifo:      fifo,
+				Filename:  "sub/dir/secret.yaml",
+			})
+			require.NoError(t, err)
+			content, err := os.ReadFile(out)
+			require.NoError(t, err)
+			assert.Equal(t, "hello", string(content))
+		})
+	}
 }

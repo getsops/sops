@@ -78,6 +78,9 @@ func ExecWithFile(opts ExecOpts) error {
 		if filepath.IsAbs(opts.Filename) || !filepath.IsLocal(opts.Filename) {
 			return fmt.Errorf("The provided filename is not a local path.")
 		}
+		if err := os.MkdirAll(filepath.Join(dir, filepath.Dir(opts.Filename)), 0700); err != nil {
+			return err
+		}
 	}
 
 	var filename string
