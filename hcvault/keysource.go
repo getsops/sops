@@ -450,11 +450,12 @@ func engineAndKeyFromPath(fullPath string) (enginePath, keyName string, err erro
 	// supported by the Vault client API. Check for this here.
 	// TODO(hidde): this may no longer be necessary with newer Vault versions,
 	//  but needs to be confirmed.
-	if re := regexp.MustCompile(`/[^/]+/v[\d]+/[^/]+/[^/]+/[^/]+`); re.Match([]byte(fullPath)) {
-		err = fmt.Errorf("running Vault with a prefixed URL is not supported! (Format has to be like " +
-			"https://vault.example.com:8200/v1/transit/keys/keyName)")
-		return
-	} else if re := regexp.MustCompile(`/v[\d]+/[^/]+/[^/]+/[^/]+`); !re.Match([]byte(fullPath)) {
+	if re := regexp.MustCompile(`^/v[\d]+/[^/]+/[^/]+/[^/]+`); !re.MatchString(fullPath) {
+		if re := regexp.MustCompile(`/[^/]+/v[\d]+/[^/]+/[^/]+/[^/]+`); re.MatchString(fullPath) {
+			err = fmt.Errorf("running Vault with a prefixed URL is not supported! (Format has to be like " +
+				"https://vault.example.com:8200/v1/transit/keys/keyName)")
+			return
+		}
 		err = fmt.Errorf("vault path does not seem to be formatted correctly: (eg. " +
 			"https://vault.example.com:8200/v1/transit/keys/keyName)")
 		return
