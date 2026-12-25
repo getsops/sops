@@ -2470,38 +2470,54 @@ func outputStore(context *cli.Context, path string) (common.Store, error) {
 	return common.DefaultStoreForPathOrFormat(storesConf, path, context.String("output-type")), nil
 }
 
+// parseTreePath parses a path like `["a"][0]['b']` into its components.
+// Quoted keys can contain [ and ].
 func parseTreePath(arg string) ([]interface{}, error) {
 	var path []interface{}
-	components := strings.Split(arg, "[")
-	for _, component := range components {
-		if component == "" {
+	for arg != "" {
+		if arg[0] != '[' {
+			return nil, fmt.Errorf("component %s doesn't start with [", arg)
+		}
+		arg = arg[1:]
+		if arg != "" && (arg[0] == '"' || arg[0] == '\'') {
+			// The component is a string. It ends at the first matching quote
+			// that is followed by ] and then by [ or the end of the path.
+			quote := arg[0]
+			end := strings.IndexByte(arg[1:], quote) + 1
+			if end == 0 || !strings.HasPrefix(arg[end+1:], "]") || (end+2 < len(arg) && arg[end+2] != '[') {
+				// Otherwise the string runs up to the next [ or the end of the
+				// path, so that a key can contain its own quote, like ["a"b"].
+				end = strings.IndexByte(arg, '[')
+				if end == -1 {
+					end = len(arg)
+				}
+				if end < 3 || arg[end-1] != ']' || arg[end-2] != quote {
+					return nil, fmt.Errorf("component [%s has an unterminated string", arg[:end])
+				}
+				end -= 2
+			}
+			path = append(path, arg[1:end])
+			arg = arg[end+2:]
 			continue
 		}
-		if component[len(component)-1] != ']' {
-			return nil, fmt.Errorf("component %s doesn't end with ]", component)
+		end := strings.IndexByte(arg, ']')
+		if end == -1 {
+			return nil, fmt.Errorf("component [%s doesn't end with ]", arg)
 		}
-		component = component[:len(component)-1]
+		component := arg[:end]
+		arg = arg[end+1:]
 		if component == "" {
 			return nil, fmt.Errorf("empty path component")
 		}
-		if component[0] == byte('"') || component[0] == byte('\'') {
-			// The component is a string
-			if len(component) < 2 || component[len(component)-1] != component[0] {
-				return nil, fmt.Errorf("component %s has an unterminated string", component)
-			}
-			component = component[1 : len(component)-1]
-			path = append(path, component)
-		} else {
-			// The component must be a non-negative number
-			i, err := strconv.Atoi(component)
-			if err != nil {
-				return nil, err
-			}
-			if i < 0 {
-				return nil, fmt.Errorf("negative index %d is not supported", i)
-			}
-			path = append(path, i)
+		// The component must be a non-negative number
+		i, err := strconv.Atoi(component)
+		if err != nil {
+			return nil, err
 		}
+		if i < 0 {
+			return nil, fmt.Errorf("negative index %d is not supported", i)
+		}
+		path = append(path, i)
 	}
 	return path, nil
 }
