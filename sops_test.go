@@ -1262,20 +1262,22 @@ func TestSetArrayNonLeaf(t *testing.T) {
 	}, set)
 }
 
-func TestCheckSetPath(t *testing.T) {
-	branch := TreeBranch{
-		TreeItem{Key: "scalar", Value: "a"},
-		TreeItem{Key: "null", Value: nil},
-		TreeItem{Key: "empty", Value: []interface{}{}},
-		TreeItem{Key: "map", Value: TreeBranch{
-			TreeItem{Key: "x", Value: 1},
-			TreeItem{Key: 5, Value: "integer key"},
-		}},
-		TreeItem{Key: "list", Value: []interface{}{
-			Comment{Value: "comment"},
-			"one",
-			TreeBranch{TreeItem{Key: "k", Value: "v"}},
-		}},
+func TestSetChecked(t *testing.T) {
+	newBranch := func() TreeBranch {
+		return TreeBranch{
+			TreeItem{Key: "scalar", Value: "a"},
+			TreeItem{Key: "null", Value: nil},
+			TreeItem{Key: "empty", Value: []interface{}{}},
+			TreeItem{Key: "map", Value: TreeBranch{
+				TreeItem{Key: "x", Value: 1},
+				TreeItem{Key: 5, Value: "integer key"},
+			}},
+			TreeItem{Key: "list", Value: []interface{}{
+				Comment{Value: "comment"},
+				"one",
+				TreeBranch{TreeItem{Key: "k", Value: "v"}},
+			}},
+		}
 	}
 	for _, path := range [][]interface{}{
 		{"scalar"},
@@ -1292,7 +1294,13 @@ func TestCheckSetPath(t *testing.T) {
 		{"list", 1, "k"},
 		{"list", 7, "new"},
 	} {
-		assert.NoError(t, branch.CheckSetPath(path), "path %v", path)
+		set, changed, err := newBranch().SetChecked(path, "value")
+		assert.NoError(t, err, "path %v", path)
+		assert.True(t, changed, "path %v", path)
+		// Set must give the same result
+		legacySet, legacyChanged := newBranch().Set(path, "value")
+		assert.Equal(t, set, legacySet, "path %v", path)
+		assert.True(t, legacyChanged, "path %v", path)
 	}
 	for _, test := range []struct {
 		path     []interface{}
@@ -1306,7 +1314,16 @@ func TestCheckSetPath(t *testing.T) {
 		{[]interface{}{"list", "foo", "bar"}, "expected an integer index, got 'foo'"},
 		{[]interface{}{"empty", "foo"}, "expected an integer index, got 'foo'"},
 	} {
-		assert.ErrorContains(t, branch.CheckSetPath(test.path), test.expected, "path %v", test.path)
+		branch := newBranch()
+		set, changed, err := branch.SetChecked(test.path, "value")
+		assert.ErrorContains(t, err, test.expected, "path %v", test.path)
+		assert.Nil(t, set, "path %v", test.path)
+		assert.False(t, changed, "path %v", test.path)
+		assert.Equal(t, newBranch(), branch, "path %v", test.path)
+		// Set ignores the error
+		set, changed = branch.Set(test.path, "value")
+		assert.Equal(t, newBranch(), set, "path %v", test.path)
+		assert.False(t, changed, "path %v", test.path)
 	}
 }
 

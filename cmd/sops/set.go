@@ -49,13 +49,12 @@ func set(opts setOpts) ([]byte, bool, error) {
 		return nil, false, err
 	}
 
-	if err := tree.Branches[0].CheckSetPath(opts.TreePath); err != nil {
-		return nil, false, err
-	}
-
 	// Set the value
 	var changed bool
-	tree.Branches[0], changed = tree.Branches[0].Set(opts.TreePath, opts.Value)
+	tree.Branches[0], changed, err = tree.Branches[0].SetChecked(opts.TreePath, opts.Value)
+	if err != nil {
+		return nil, false, err
+	}
 
 	if err, code := validateFileForEncryption(opts.OutputStore, tree.Branches); err != nil {
 		return nil, false, common.NewExitError(err, code)
