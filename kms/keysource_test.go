@@ -237,6 +237,11 @@ func TestParseKMSContext(t *testing.T) {
 	assert.Equal(t, ParseKMSContext("key1:value1"), map[string]*string{
 		"key1": &value1,
 	})
+	url := "https://example.com:8080"
+	assert.Equal(t, ParseKMSContext("key1:https://example.com:8080,key2:value2"), map[string]*string{
+		"key1": &url,
+		"key2": &value2,
+	})
 	assert.Nil(t, ParseKMSContext("key1,key2:value2"))
 	assert.Nil(t, ParseKMSContext("key1"))
 }
