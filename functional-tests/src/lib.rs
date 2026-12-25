@@ -1898,6 +1898,45 @@ bar: |-
         );
     }
 
+    #[test]
+    fn test_output_with_set_and_edit() {
+        let file_path = prepare_temp_file("test_output_with_set_and_edit.yaml", b"foo: bar");
+        let output_path = Path::join(TMP_DIR.path(), "output_set_and_edit.sops.yaml");
+        assert!(
+            Command::new(SOPS_BINARY_PATH)
+                .arg("encrypt")
+                .arg("-i")
+                .arg(file_path.clone())
+                .output()
+                .expect("Error running sops")
+                .status
+                .success(),
+            "SOPS failed to encrypt a file"
+        );
+        let before = std::fs::read(&file_path).expect("couldn't read input file");
+
+        for args in [&["--set", r#"["foo"] "new""#][..], &[]] {
+            let output = Command::new(SOPS_BINARY_PATH)
+                .env("SOPS_EDITOR", "true")
+                .args(args)
+                .arg("--output")
+                .arg(&output_path)
+                .arg(file_path.clone())
+                .output()
+                .expect("Error running sops");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                !output.status.success() && stderr.contains("cannot use --output"),
+                "SOPS did not reject --output with {:?}; stderr: {:?}",
+                args,
+                stderr
+            );
+            assert!(!output_path.exists(), "SOPS wrote the output file");
+            let after = std::fs::read(&file_path).expect("couldn't read input file");
+            assert_eq!(before, after, "SOPS modified the input file");
+        }
+    }
+
     fn umask(umask: u32) {
         #[cfg(target_family = "unix")]
         unsafe {
