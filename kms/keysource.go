@@ -132,6 +132,9 @@ func MasterKeysFromArnString(arn string, context map[string]*string, awsProfile 
 		return keys
 	}
 	for _, s := range strings.Split(arn, ",") {
+		if strings.TrimSpace(s) == "" {
+			continue
+		}
 		keys = append(keys, NewMasterKeyFromArn(s, context, awsProfile))
 	}
 	return keys

@@ -139,6 +139,9 @@ func MasterKeysFromURLs(urls string) ([]*MasterKey, error) {
 		return keys, nil
 	}
 	for _, s := range strings.Split(urls, ",") {
+		if strings.TrimSpace(s) == "" {
+			continue
+		}
 		k, err := NewMasterKeyFromURL(s)
 		if err != nil {
 			return nil, err
