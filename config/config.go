@@ -518,12 +518,14 @@ func parseDestinationRuleForFile(conf *configFile, filePath string, kmsEncryptio
 				rule = &dRule.RecreationRule
 				break
 			}
-			if r.PathRegex != "" {
-				if match, _ := regexp.MatchString(r.PathRegex, filePath); match {
-					dRule = &r
-					rule = &dRule.RecreationRule
-					break
-				}
+			reg, err := regexp.Compile(r.PathRegex)
+			if err != nil {
+				return nil, fmt.Errorf("can not compile regexp: %w", err)
+			}
+			if reg.MatchString(filePath) {
+				dRule = &r
+				rule = &dRule.RecreationRule
+				break
 			}
 		}
 	}

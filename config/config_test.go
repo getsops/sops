@@ -720,6 +720,19 @@ func TestLoadConfigFileWithDestinationRule(t *testing.T) {
 	assert.Equal(t, "s3://foobar/test/barfoo", conf.Destination.Path("barfoo"))
 }
 
+func TestLoadConfigFileWithInvalidDestinationRuleRegex(t *testing.T) {
+	// The invalid rule must not be skipped, as the file would then be published to
+	// the destination of a later rule.
+	conf, err := parseDestinationRuleForFile(parseConfigFile([]byte(`
+destination_rules:
+  - path_regex: "prod/(.*"
+    s3_bucket: "prod"
+  - s3_bucket: "public"
+`), t), "prod/secrets.yaml", nil)
+	assert.Nil(t, conf)
+	assert.ErrorContains(t, err, "can not compile regexp")
+}
+
 func TestLoadConfigFileWithVaultDestinationRules(t *testing.T) {
 	conf, err := parseDestinationRuleForFile(parseConfigFile(sampleConfigWithVaultDestinationRules, t), "vault-v2/barfoo", nil)
 	assert.Nil(t, err)
