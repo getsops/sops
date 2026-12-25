@@ -394,6 +394,11 @@ func (kmsKey *kmskey) toInternal() (*kms.MasterKey, error) {
 	if err != nil {
 		return nil, err
 	}
+	for name, value := range kmsKey.Context {
+		if value == nil {
+			return nil, fmt.Errorf("value for %q in the encryption context of KMS key %q must be a string, not null", name, kmsKey.Arn)
+		}
+	}
 	return &kms.MasterKey{
 		Role:              kmsKey.Role,
 		EncryptionContext: kmsKey.Context,

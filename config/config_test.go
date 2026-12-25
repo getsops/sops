@@ -919,3 +919,17 @@ creation_rules:
 	// Format: ARN|context where context is "AppName:myapp"
 	assert.Equal(t, "arn:aws:kms:us-west-2:123456789012:key/12345678-1234-1234-1234-123456789012|AppName:myapp", conf.KeyGroups[0][0].ToString())
 }
+
+func TestKMSContextWithNullValue(t *testing.T) {
+	conf := parseConfigFile([]byte(`
+creation_rules:
+  - key_groups:
+    - kms:
+      - arn: foo
+        context:
+          bar: baz
+          bam:
+`), t)
+	_, err := parseCreationRuleForFile(conf, "/conf/path", "foobar", nil)
+	assert.ErrorContains(t, err, `value for "bam" in the encryption context of KMS key "foo" must be a string, not null`)
+}
