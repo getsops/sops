@@ -3,6 +3,7 @@ package age
 import (
 	"bufio"
 	"bytes"
+	"crypto/fips140"
 	"errors"
 	"fmt"
 	"io"
@@ -52,6 +53,9 @@ const (
 	// KeyTypeIdentifier is the string used to identify an age MasterKey.
 	KeyTypeIdentifier = "age"
 )
+
+// ErrFIPS140NotSupported is returned when age cryptographic operations are attempted in strict FIPS 140-only mode.
+var ErrFIPS140NotSupported = errors.New("age is not supported in FIPS 140-only mode")
 
 // log is the global logger for any age MasterKey.
 var log *logrus.Logger
@@ -118,6 +122,9 @@ func (e errSet) Error() string {
 // MasterKeyFromRecipient takes a Bech32-encoded age public key, parses it, and
 // returns a new MasterKey.
 func MasterKeyFromRecipient(recipient string) (*MasterKey, error) {
+	if fips140.Enforced() {
+		return nil, ErrFIPS140NotSupported
+	}
 	recipient = strings.TrimSpace(recipient)
 	parsedRecipient, err := parseRecipient(recipient)
 	if err != nil {
@@ -143,6 +150,9 @@ type ParsedIdentities []age.Identity
 // parsing (using age.ParseIdentities) and appending to the slice yourself, in
 // combination with e.g. a sync.Mutex.
 func (i *ParsedIdentities) Import(identity ...string) error {
+	if fips140.Enforced() {
+		return ErrFIPS140NotSupported
+	}
 	// one identity per line
 	r := strings.NewReader(strings.Join(identity, "\n"))
 
@@ -162,6 +172,9 @@ func (i ParsedIdentities) ApplyToMasterKey(key *MasterKey) {
 // Encrypt takes a SOPS data key, encrypts it with the Recipient, and stores
 // the result in the EncryptedKey field.
 func (key *MasterKey) Encrypt(dataKey []byte) error {
+	if fips140.Enforced() {
+		return ErrFIPS140NotSupported
+	}
 	if key.parsedRecipient == nil {
 		parsedRecipient, err := parseRecipient(key.Recipient)
 		if err != nil {
@@ -242,6 +255,9 @@ func formatError(msg string, err error, errs errSet, unusedLocations []string) e
 // Decrypt decrypts the EncryptedKey with the parsed or loaded identities, and
 // returns the result.
 func (key *MasterKey) Decrypt() ([]byte, error) {
+	if fips140.Enforced() {
+		return nil, ErrFIPS140NotSupported
+	}
 	var errs errSet
 	var unusedLocations []string
 	if len(key.parsedIdentities) == 0 {
@@ -500,6 +516,9 @@ func (key *MasterKey) loadIdentities() (ParsedIdentities, []string, errSet) {
 // parseRecipient attempts to parse a string containing an encoded age public
 // key or a public ssh key.
 func parseRecipient(recipient string) (age.Recipient, error) {
+	if fips140.Enforced() {
+		return nil, ErrFIPS140NotSupported
+	}
 	switch {
 	case strings.HasPrefix(recipient, "age1tag1") || strings.HasPrefix(recipient, "age1tagpq1"):
 		parsedRecipient, err := tag.ParseRecipient(recipient)
@@ -580,6 +599,9 @@ func parseIdentities(r io.Reader, allowMultipleKeysPerLine bool) (ParsedIdentiti
 }
 
 func parseIdentity(s string) (age.Identity, error) {
+	if fips140.Enforced() {
+		return nil, ErrFIPS140NotSupported
+	}
 	switch {
 	case strings.HasPrefix(s, "AGE-PLUGIN-"):
 		return plugin.NewIdentity(s, pluginTerminalUI)
@@ -595,6 +617,9 @@ func parseIdentity(s string) (age.Identity, error) {
 // parseSSHIdentityFromPrivateKeyCmdOutput returns an age.Identity from the given
 // private key. Note that encrypted private keys are not supported.
 func parseSSHIdentityFromPrivateKeyCmdOutput(key []byte) (age.Identity, error) {
+	if fips140.Enforced() {
+		return nil, ErrFIPS140NotSupported
+	}
 	id, err := agessh.ParseIdentity(key)
 	if sshErr, ok := err.(*ssh.PassphraseMissingError); ok {
 		return nil, fmt.Errorf("the SSH key returned by running SOPS_AGE_SSH_PRIVATE_KEY_CMD is password protected, which is unsupported. (%q)", sshErr)

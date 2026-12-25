@@ -3,6 +3,7 @@ package pgp
 import (
 	"bytes"
 	"context"
+	"crypto/fips140"
 	"io"
 	"os"
 	"os/user"
@@ -191,6 +192,9 @@ func TestSecRing_ApplyToMasterKey(t *testing.T) {
 
 func TestMasterKey_Encrypt(t *testing.T) {
 	t.Run("with OpenPGP", func(t *testing.T) {
+		if fips140.Enforced() {
+			t.Skip("in-process OpenPGP is unavailable in FIPS 140-only mode")
+		}
 		key := NewMasterKeyFromFingerprint(mockFingerprint)
 		PubRing(mockPubRing).ApplyToMasterKey(key)
 
@@ -224,7 +228,11 @@ func TestMasterKey_Encrypt(t *testing.T) {
 		err := key.Encrypt(data)
 		assert.Error(t, err)
 		assert.ErrorContains(t, err, "GnuPG binary error")
-		assert.ErrorContains(t, err, "github.com/ProtonMail/go-crypto/openpgp error")
+		if fips140.Enforced() {
+			assert.NotContains(t, err.Error(), "github.com/ProtonMail/go-crypto/openpgp error")
+		} else {
+			assert.ErrorContains(t, err, "github.com/ProtonMail/go-crypto/openpgp error")
+		}
 	})
 
 	t.Run("with OpenPGP disabled", func(t *testing.T) {
@@ -240,6 +248,9 @@ func TestMasterKey_Encrypt(t *testing.T) {
 }
 
 func TestMasterKey_encryptWithOpenPGP(t *testing.T) {
+	if fips140.Enforced() {
+		t.Skip("in-process OpenPGP is unavailable in FIPS 140-only mode")
+	}
 	t.Run("encrypt", func(t *testing.T) {
 		key := NewMasterKeyFromFingerprint(mockFingerprint)
 		PubRing(mockPubRing).ApplyToMasterKey(key)
@@ -361,6 +372,9 @@ func TestMasterKey_Decrypt(t *testing.T) {
 
 	// Actual tests
 	t.Run("with OpenPGP", func(t *testing.T) {
+		if fips140.Enforced() {
+			t.Skip("in-process OpenPGP is unavailable in FIPS 140-only mode")
+		}
 		key := NewMasterKeyFromFingerprint(mockFingerprint)
 		key.EncryptedKey = encryptedData
 		SecRing(mockSecRing).ApplyToMasterKey(key)
@@ -397,7 +411,11 @@ func TestMasterKey_Decrypt(t *testing.T) {
 		assert.Error(t, err)
 		assert.Nil(t, data)
 		assert.ErrorContains(t, err, "GnuPG binary error")
-		assert.ErrorContains(t, err, "github.com/ProtonMail/go-crypto/openpgp error")
+		if fips140.Enforced() {
+			assert.NotContains(t, err.Error(), "github.com/ProtonMail/go-crypto/openpgp error")
+		} else {
+			assert.ErrorContains(t, err, "github.com/ProtonMail/go-crypto/openpgp error")
+		}
 	})
 
 	t.Run("with OpenPGP disabled", func(t *testing.T) {
@@ -414,6 +432,9 @@ func TestMasterKey_Decrypt(t *testing.T) {
 }
 
 func TestMasterKey_decryptWithOpenPGP(t *testing.T) {
+	if fips140.Enforced() {
+		t.Skip("in-process OpenPGP is unavailable in FIPS 140-only mode")
+	}
 	t.Run("decrypt", func(t *testing.T) {
 		gnuPGHome, err := NewGnuPGHome()
 		assert.NoError(t, err)
@@ -554,6 +575,9 @@ func TestMasterKey_ToMap(t *testing.T) {
 }
 
 func TestMasterKey_retrievePubKey(t *testing.T) {
+	if fips140.Enforced() {
+		t.Skip("in-process OpenPGP is unavailable in FIPS 140-only mode")
+	}
 	t.Run("existing fingerprint", func(t *testing.T) {
 		key := NewMasterKeyFromFingerprint(mockFingerprint)
 		PubRing(mockPubRing).ApplyToMasterKey(key)
@@ -574,6 +598,9 @@ func TestMasterKey_retrievePubKey(t *testing.T) {
 }
 
 func TestMasterKey_getPubRing(t *testing.T) {
+	if fips140.Enforced() {
+		t.Skip("in-process OpenPGP is unavailable in FIPS 140-only mode")
+	}
 	t.Run("default pub ring", func(t *testing.T) {
 		key := NewMasterKeyFromFingerprint(mockFingerprint)
 		key.gnuPGHomeDir = "testdata/ring"
@@ -605,6 +632,9 @@ func TestMasterKey_getPubRing(t *testing.T) {
 }
 
 func TestMasterKey_getSecRing(t *testing.T) {
+	if fips140.Enforced() {
+		t.Skip("in-process OpenPGP is unavailable in FIPS 140-only mode")
+	}
 	t.Run("default sec ring", func(t *testing.T) {
 		key := NewMasterKeyFromFingerprint(mockFingerprint)
 		key.gnuPGHomeDir = "testdata/ring"
@@ -634,6 +664,9 @@ func TestMasterKey_getSecRing(t *testing.T) {
 }
 
 func Test_fingerprintIndex(t *testing.T) {
+	if fips140.Enforced() {
+		t.Skip("in-process OpenPGP is unavailable in FIPS 140-only mode")
+	}
 	r, err := loadRing(mockPubRing)
 	assert.NoError(t, err)
 
@@ -644,6 +677,9 @@ func Test_fingerprintIndex(t *testing.T) {
 }
 
 func Test_loadRing(t *testing.T) {
+	if fips140.Enforced() {
+		t.Skip("in-process OpenPGP is unavailable in FIPS 140-only mode")
+	}
 	t.Run("pub ring", func(t *testing.T) {
 		r, err := loadRing(mockPubRing)
 		assert.NoError(t, err)
@@ -721,6 +757,9 @@ func Test_shortenFingerprint(t *testing.T) {
 // TODO(hidde): previous tests kept around for now.
 
 func TestPGP(t *testing.T) {
+	if fips140.Enforced() {
+		t.Skip("the PGP compatibility test uses the in-process OpenPGP keyring")
+	}
 	gnuPGHome, err := NewGnuPGHome()
 	assert.NoError(t, err)
 	t.Cleanup(func() {
