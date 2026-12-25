@@ -221,6 +221,15 @@ func DefaultStoreForPathOrFormat(c *config.StoresConfig, path string, format str
 	return StoreForFormat(formatFmt, c)
 }
 
+// StoreForPathOrFormat is similar to DefaultStoreForPathOrFormat, but returns
+// an error if format is neither empty nor a supported format.
+func StoreForPathOrFormat(c *config.StoresConfig, path string, format string) (Store, error) {
+	if format != "" && format != "binary" && FormatFromString(format) == Binary {
+		return nil, fmt.Errorf("unsupported type %q, must be one of binary, dotenv, ini, json, or yaml", format)
+	}
+	return DefaultStoreForPathOrFormat(c, path, format), nil
+}
+
 // KMS_ENC_CTX_BUG_FIXED_VERSION represents the SOPS version in which the
 // encryption context bug was fixed
 const KMS_ENC_CTX_BUG_FIXED_VERSION = "3.3.0"

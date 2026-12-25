@@ -125,6 +125,19 @@ func TestDiffKeyGroupsOrder(t *testing.T) {
 	}
 }
 
+func TestStoreForPathOrFormat(t *testing.T) {
+	c := config.NewStoresConfig()
+	for _, format := range []string{"", "binary", "dotenv", "ini", "json", "yaml"} {
+		store, err := StoreForPathOrFormat(c, "foo.json", format)
+		assert.NoError(t, err, "format %q", format)
+		assert.IsType(t, DefaultStoreForPathOrFormat(c, "foo.json", format), store, "format %q", format)
+	}
+	for _, format := range []string{"foo", "yml", "YAML", " "} {
+		_, err := StoreForPathOrFormat(c, "foo.json", format)
+		assert.ErrorContains(t, err, "unsupported type", "format %q", format)
+	}
+}
+
 func TestLoadEncryptedFileNotSopsFile(t *testing.T) {
 	store := StoreForFormat(Json, config.NewStoresConfig())
 
