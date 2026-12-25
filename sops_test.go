@@ -621,6 +621,29 @@ func TestUnencryptedCommentRegex(t *testing.T) {
 	}
 }
 
+func TestEncryptInvalidRegex(t *testing.T) {
+	for name, metadata := range map[string]Metadata{
+		"unencrypted_regex":         {UnencryptedRegex: "^(foo"},
+		"encrypted_regex":           {EncryptedRegex: "^(foo"},
+		"unencrypted_comment_regex": {UnencryptedCommentRegex: "^(foo"},
+		"encrypted_comment_regex":   {EncryptedCommentRegex: "^(foo"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			branches := TreeBranches{
+				TreeBranch{
+					TreeItem{
+						Key:   "foo",
+						Value: "bar",
+					},
+				},
+			}
+			tree := Tree{Branches: branches, Metadata: metadata}
+			_, err := tree.Encrypt(bytes.Repeat([]byte("f"), 32), encPrefixCipher{})
+			assert.ErrorContains(t, err, "Invalid "+name+": error parsing regexp")
+		})
+	}
+}
+
 func TestUnencryptedCommentRegexFail(t *testing.T) {
 	branches := TreeBranches{
 		TreeBranch{

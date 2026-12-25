@@ -472,6 +472,22 @@ func (branch TreeBranch) walkBranch(in TreeBranch, path []string, commentsStack 
 	return in, nil
 }
 
+// CheckRegexes returns an error if one of the regular expressions that select
+// what to encrypt is invalid.
+func (m *Metadata) CheckRegexes() error {
+	for _, r := range []struct{ name, regex string }{
+		{"unencrypted_regex", m.UnencryptedRegex},
+		{"encrypted_regex", m.EncryptedRegex},
+		{"unencrypted_comment_regex", m.UnencryptedCommentRegex},
+		{"encrypted_comment_regex", m.EncryptedCommentRegex},
+	} {
+		if _, err := regexp.Compile(r.regex); err != nil {
+			return fmt.Errorf("Invalid %s: %w", r.name, err)
+		}
+	}
+	return nil
+}
+
 func (tree Tree) shouldBeEncrypted(path []string, commentsStack [][]string, isComment bool) bool {
 	encrypted := true
 	if tree.Metadata.UnencryptedSuffix != "" {
@@ -559,6 +575,11 @@ func (tree Tree) shouldBeEncrypted(path []string, commentsStack [][]string, isCo
 // (all values if MACOnlyEncrypted is false, or only over values which end
 // up encrypted if MACOnlyEncrypted is true).
 func (tree Tree) Encrypt(key []byte, cipher Cipher) (string, error) {
+	// shouldBeEncrypted treats an invalid regular expression as one that never
+	// matches, which could leave values unencrypted.
+	if err := tree.Metadata.CheckRegexes(); err != nil {
+		return "", err
+	}
 	audit.SubmitEvent(audit.EncryptEvent{
 		File: tree.FilePath,
 	})

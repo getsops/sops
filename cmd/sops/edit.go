@@ -120,6 +120,11 @@ func createError(err error) editTreeResult {
 }
 
 func editTree(opts editOpts, tree *sops.Tree, dataKey []byte) ([]byte, error) {
+	// Encrypting would fail after editing, and the changes would be lost.
+	if err := tree.Metadata.CheckRegexes(); err != nil {
+		return nil, common.NewExitError(fmt.Sprintf("Cannot edit file: %s", err), codes.ErrorEncryptingTree)
+	}
+
 	// Create temporary file for editing
 	tmpdir, err := os.MkdirTemp("", "")
 	if err != nil {
@@ -261,6 +266,9 @@ func runEditorUntilOk(opts runEditorUntilOkOpts) error {
 			// The file is not actually encrypted, but it contains SOPS
 			// metadata
 			t, err := opts.InputStore.LoadEncryptedFile(edited)
+			if err == nil {
+				err = t.Metadata.CheckRegexes()
+			}
 			if err != nil {
 				log.WithField(
 					"error",
