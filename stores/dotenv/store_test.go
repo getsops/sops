@@ -1,10 +1,13 @@
 package dotenv
 
 import (
+	"bytes"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/getsops/sops/v3"
+	"github.com/getsops/sops/v3/logging"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -78,9 +81,32 @@ func TestEmitValueString(t *testing.T) {
 	assert.Equal(t, []byte("hello"), bytes)
 }
 
-func TestEmitValueNonstring(t *testing.T) {
-	_, err := (&Store{}).EmitValue(BRANCH)
-	assert.NotNil(t, err)
+func TestEmitValueSimple(t *testing.T) {
+	for _, tc := range []struct {
+		value    interface{}
+		expected string
+	}{
+		{8080, "8080"},
+		{1.5, "1.5"},
+		{2.0, "2.0"},
+		{true, "true"},
+		{time.Date(2024, 1, 2, 3, 4, 5, 0, time.UTC), "2024-01-02T03:04:05Z"},
+	} {
+		bytes, err := (&Store{}).EmitValue(tc.value)
+		assert.Nil(t, err)
+		assert.Equal(t, tc.expected, string(bytes))
+	}
+}
+
+func TestEmitValueNotSimple(t *testing.T) {
+	for _, value := range []interface{}{
+		BRANCH,
+		[]interface{}{"a", "b"},
+		nil,
+	} {
+		_, err := (&Store{}).EmitValue(value)
+		assert.NotNil(t, err)
+	}
 }
 
 func TestEmitEncryptedFileStability(t *testing.T) {
@@ -115,4 +141,23 @@ func TestHasSopsTopLevelKey(t *testing.T) {
 		},
 	})
 	assert.Equal(t, ok, true)
+}
+
+func TestEmitMultipleDocuments(t *testing.T) {
+	var logs bytes.Buffer
+	logger := logging.Loggers["STORES"]
+	defer logger.SetOutput(logger.Out)
+	logger.SetOutput(&logs)
+
+	store := &Store{}
+	branches := sops.TreeBranches{sops.TreeBranch{{Key: "a", Value: "1"}}}
+	single, err := store.EmitPlainFile(branches)
+	assert.NoError(t, err)
+	assert.Empty(t, logs.String())
+
+	branches = append(branches, sops.TreeBranch{{Key: "b", Value: "2"}})
+	out, err := store.EmitPlainFile(branches)
+	assert.NoError(t, err)
+	assert.Equal(t, string(single), string(out))
+	assert.Contains(t, logs.String(), "Only the first of the 2 documents is written")
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/getsops/sops/v3"
+	"github.com/getsops/sops/v3/cmd/sops/codes"
 	"github.com/getsops/sops/v3/cmd/sops/common"
 	"github.com/getsops/sops/v3/keyservice"
 )
@@ -20,6 +21,7 @@ type DeleteOpts struct {
 	InPlace         bool
 	KeyServices     []keyservice.KeyServiceClient
 	DecryptionOrder []string
+	OutputMode      string
 }
 
 // Delete deletes a key group from a SOPS file
@@ -28,9 +30,12 @@ func Delete(opts DeleteOpts) error {
 	if err != nil {
 		return err
 	}
+	if opts.Group >= uint(len(tree.Metadata.KeyGroups)) {
+		return fmt.Errorf("key group %d does not exist, the file has %d key group(s)", opts.Group, len(tree.Metadata.KeyGroups))
+	}
 	dataKey, err := tree.Metadata.GetDataKeyWithKeyServices(opts.KeyServices, opts.DecryptionOrder)
 	if err != nil {
-		return err
+		return common.NewExitError(err, codes.CouldNotRetrieveKey)
 	}
 	tree.Metadata.KeyGroups = append(tree.Metadata.KeyGroups[:opts.Group], tree.Metadata.KeyGroups[opts.Group+1:]...)
 
@@ -44,20 +49,17 @@ func Delete(opts DeleteOpts) error {
 			len(tree.Metadata.KeyGroups))
 	}
 
-	tree.Metadata.UpdateMasterKeysWithKeyServices(dataKey, opts.KeyServices)
+	errs := tree.Metadata.UpdateMasterKeysWithKeyServices(dataKey, opts.KeyServices)
+	if len(errs) > 0 {
+		return fmt.Errorf("error updating one or more master keys: %s", errs)
+	}
 	output, err := opts.OutputStore.EmitEncryptedFile(*tree)
 	if err != nil {
 		return err
 	}
-	var outputFile = os.Stdout
 	if opts.InPlace {
-		var err error
-		outputFile, err = os.Create(opts.InputPath)
-		if err != nil {
-			return err
-		}
-		defer outputFile.Close()
+		return common.WriteFileInplace(opts.InputPath, output, opts.OutputMode)
 	}
-	outputFile.Write(output)
-	return nil
+	_, err = os.Stdout.Write(output)
+	return err
 }

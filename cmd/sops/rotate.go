@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/getsops/sops/v3"
 	"github.com/getsops/sops/v3/audit"
@@ -60,11 +61,9 @@ func rotate(opts rotateOpts) ([]byte, error) {
 	// Remove master keys
 	for _, rmKey := range opts.RemoveMasterKeys {
 		for i := range tree.Metadata.KeyGroups {
-			for j, groupKey := range tree.Metadata.KeyGroups[i] {
-				if rmKey.ToString() == groupKey.ToString() {
-					tree.Metadata.KeyGroups[i] = append(tree.Metadata.KeyGroups[i][:j], tree.Metadata.KeyGroups[i][j+1:]...)
-				}
-			}
+			tree.Metadata.KeyGroups[i] = slices.DeleteFunc(tree.Metadata.KeyGroups[i], func(groupKey keys.MasterKey) bool {
+				return rmKey.ToString() == groupKey.ToString()
+			})
 		}
 	}
 

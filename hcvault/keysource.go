@@ -100,6 +100,7 @@ func NewMasterKeysFromURIs(uris string) ([]*MasterKey, error) {
 		return keys, nil
 	}
 	for _, uri := range strings.Split(uris, ",") {
+		uri = strings.TrimSpace(uri)
 		if uri == "" {
 			continue
 		}

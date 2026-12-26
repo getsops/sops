@@ -132,6 +132,9 @@ func MasterKeysFromArnString(arn string, context map[string]*string, awsProfile 
 		return keys
 	}
 	for _, s := range strings.Split(arn, ",") {
+		if strings.TrimSpace(s) == "" {
+			continue
+		}
 		keys = append(keys, NewMasterKeyFromArn(s, context, awsProfile))
 	}
 	return keys
@@ -177,7 +180,8 @@ func ParseKMSContext(in interface{}) map[string]*string {
 			return nil
 		}
 		for _, kv := range strings.Split(in, ",") {
-			kv := strings.Split(kv, ":")
+			// The value can contain colons as well
+			kv := strings.SplitN(kv, ":", 2)
 			if len(kv) != 2 {
 				log.Warn(nonStringValueWarning)
 				return nil

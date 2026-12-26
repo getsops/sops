@@ -15,6 +15,7 @@ mod tests {
     use std::env;
     use std::fs::File;
     use std::io::{BufWriter, Read, Write};
+    use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
     use std::process::{Child, Command, Stdio};
     use tempfile::Builder;
@@ -1764,7 +1765,7 @@ bar: |-
                 String::from_utf8_lossy(&output.stderr)
                     .contains("is ignored when specified before the decrypt subcommand. Note that this will become an error in a future version."),
                 "sops did not explain the ignored global flags: {flags:?}; stderr: {:?}",
-				String::from_utf8_lossy(&output.stderr)
+                String::from_utf8_lossy(&output.stderr)
             );
         }
 
@@ -1787,7 +1788,7 @@ bar: |-
                     "is ignored when specified before the {subcommand} subcommand. Note that this will become an error in a future version."
                 )),
                 "sops did not explain the ignored --output-type global flag; stderr: {:?}",
-				String::from_utf8_lossy(&output.stderr)
+                String::from_utf8_lossy(&output.stderr)
             );
         }
     }
@@ -1849,6 +1850,299 @@ bar: |-
     # trigger
     - real
 "
+        );
+    }
+
+    #[test]
+    fn test_no_clobber() {
+        let input_path = prepare_temp_file("test_no_clobber.yaml", b"foo: bar");
+        let output_path = Path::join(TMP_DIR.path(), "output_no_clobber.sops.yaml");
+        let output = Command::new(SOPS_BINARY_PATH)
+            .arg("encrypt")
+            .arg("--no-clobber")
+            .arg("--output")
+            .arg(&output_path)
+            .arg(input_path.clone())
+            .output()
+            .expect("Error running sops");
+        assert!(
+            output.status.success(),
+            "SOPS failed to encrypt a YAML file with --no-clobber to a non-existing path"
+        );
+        assert_eq!(output.stdout, <&[u8]>::default());
+        let mut f = File::open(&output_path).expect("output file not found");
+
+        let mut contents = String::new();
+        f.read_to_string(&mut contents)
+            .expect("couldn't read output file contents");
+        assert_ne!(contents, "", "Output file is empty");
+
+        let output = Command::new(SOPS_BINARY_PATH)
+            .arg("encrypt")
+            .arg("--no-clobber")
+            .arg("--output")
+            .arg(&output_path)
+            .arg(input_path.clone())
+            .output()
+            .expect("Error running sops");
+        assert!(
+            !output.status.success(),
+            "SOPS failed to not encrypt a YAML file with --no-clobber to an existing path"
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("Could not open output file for writing")
+                && stderr.contains(": file exists"),
+            "Comment was not encrypted; stderr: {:?}",
+            stderr
+        );
+    }
+
+    #[test]
+    fn exec_env_input_type() {
+        // The file extension does not tell that this is YAML
+        let file_path = prepare_temp_file("test_exec_env_input_type.txt", b"foo: bar");
+        assert!(
+            Command::new(SOPS_BINARY_PATH)
+                .arg("encrypt")
+                .arg("-i")
+                .arg("--input-type")
+                .arg("yaml")
+                .arg("--output-type")
+                .arg("yaml")
+                .arg(file_path.clone())
+                .output()
+                .expect("Error running sops")
+                .status
+                .success(),
+            "sops didn't exit successfully"
+        );
+        let output = Command::new(SOPS_BINARY_PATH)
+            .arg("exec-env")
+            .arg("--input-type")
+            .arg("yaml")
+            .arg(file_path.clone())
+            .arg("echo $foo")
+            .output()
+            .expect("Error running sops");
+        println!(
+            "stdout: {}, stderr: {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(output.status.success(), "sops didn't exit successfully");
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "bar\n");
+    }
+
+    #[test]
+    fn test_output_with_set_and_edit() {
+        let file_path = prepare_temp_file("test_output_with_set_and_edit.yaml", b"foo: bar");
+        let output_path = Path::join(TMP_DIR.path(), "output_set_and_edit.sops.yaml");
+        assert!(
+            Command::new(SOPS_BINARY_PATH)
+                .arg("encrypt")
+                .arg("-i")
+                .arg(file_path.clone())
+                .output()
+                .expect("Error running sops")
+                .status
+                .success(),
+            "SOPS failed to encrypt a file"
+        );
+        let before = std::fs::read(&file_path).expect("couldn't read input file");
+
+        for args in [&["--set", r#"["foo"] "new""#][..], &[]] {
+            let output = Command::new(SOPS_BINARY_PATH)
+                .env("SOPS_EDITOR", "true")
+                .args(args)
+                .arg("--output")
+                .arg(&output_path)
+                .arg(file_path.clone())
+                .output()
+                .expect("Error running sops");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                !output.status.success() && stderr.contains("cannot use --output"),
+                "SOPS did not reject --output with {:?}; stderr: {:?}",
+                args,
+                stderr
+            );
+            assert!(!output_path.exists(), "SOPS wrote the output file");
+            let after = std::fs::read(&file_path).expect("couldn't read input file");
+            assert_eq!(before, after, "SOPS modified the input file");
+        }
+    }
+
+    fn umask(umask: u32) {
+        #[cfg(target_family = "unix")]
+        unsafe {
+            libc::umask(umask as libc::mode_t);
+        }
+    }
+
+    #[test]
+    fn test_output_mode() {
+        umask(0o022); // otherwise the tests don't really work
+        let input_path = prepare_temp_file("test_output_mode.yaml", b"foo: bar");
+        let output_path = Path::join(TMP_DIR.path(), "output_output_mode.sops.yaml");
+        let output = Command::new(SOPS_BINARY_PATH)
+            .arg("encrypt")
+            .arg("--output-mode")
+            .arg("default")
+            .arg("--output")
+            .arg(&output_path)
+            .arg(input_path.clone())
+            .output()
+            .expect("Error running sops");
+        assert!(
+            output.status.success(),
+            "SOPS failed to encrypt a YAML file"
+        );
+        assert_eq!(
+            std::fs::metadata(&output_path)
+                .expect("output file not found")
+                .permissions()
+                .mode()
+                & 0o777,
+            0o644,
+            "Unexpected mode"
+        );
+
+        // Use --output-mode owner-create, but file is already there
+        let output = Command::new(SOPS_BINARY_PATH)
+            .arg("encrypt")
+            .arg("--output-mode")
+            .arg("owner-create")
+            .arg("--output")
+            .arg(&output_path)
+            .arg(input_path.clone())
+            .output()
+            .expect("Error running sops");
+        assert!(
+            output.status.success(),
+            "SOPS failed to encrypt a YAML file"
+        );
+        assert_eq!(
+            std::fs::metadata(&output_path)
+                .expect("output file not found")
+                .permissions()
+                .mode()
+                & 0o777,
+            0o644,
+            "Unexpected mode"
+        );
+
+        // Remove output file
+        std::fs::remove_file(&output_path).expect("Cannot remove output file");
+
+        // Use --output-mode owner-create with file not being there
+        let output = Command::new(SOPS_BINARY_PATH)
+            .arg("encrypt")
+            .arg("--output-mode")
+            .arg("owner-create")
+            .arg("--output")
+            .arg(&output_path)
+            .arg(input_path.clone())
+            .output()
+            .expect("Error running sops");
+        assert!(
+            output.status.success(),
+            "SOPS failed to encrypt a YAML file"
+        );
+        assert_eq!(
+            std::fs::metadata(&output_path)
+                .expect("output file not found")
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600,
+            "Unexpected mode"
+        );
+
+        // Remove output file again
+        std::fs::remove_file(&output_path).expect("Cannot remove output file");
+
+        // Use --output-mode owner-always with file not being there
+        let output = Command::new(SOPS_BINARY_PATH)
+            .arg("encrypt")
+            .arg("--output-mode")
+            .arg("owner-always")
+            .arg("--output")
+            .arg(&output_path)
+            .arg(input_path.clone())
+            .output()
+            .expect("Error running sops");
+        assert!(
+            output.status.success(),
+            "SOPS failed to encrypt a YAML file"
+        );
+        assert_eq!(
+            std::fs::metadata(&output_path)
+                .expect("output file not found")
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600,
+            "Unexpected mode"
+        );
+
+        // Change permissions
+        std::fs::set_permissions(&output_path, std::fs::Permissions::from_mode(0o644))
+            .expect("Cannot change mode");
+
+        // Use --output-mode owner-always with file being there
+        let output = Command::new(SOPS_BINARY_PATH)
+            .arg("encrypt")
+            .arg("--output-mode")
+            .arg("owner-always")
+            .arg("--output")
+            .arg(&output_path)
+            .arg(input_path.clone())
+            .output()
+            .expect("Error running sops");
+        assert!(
+            output.status.success(),
+            "SOPS failed to encrypt a YAML file"
+        );
+        assert_eq!(
+            std::fs::metadata(&output_path)
+                .expect("output file not found")
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600,
+            "Unexpected mode"
+        );
+
+        // Change permissions to read-only
+        std::fs::set_permissions(&output_path, std::fs::Permissions::from_mode(0o400))
+            .expect("Cannot change mode");
+
+        // Use --output-mode owner-always with file being there, but not writable
+        let output = Command::new(SOPS_BINARY_PATH)
+            .arg("encrypt")
+            .arg("--output-mode")
+            .arg("owner-always")
+            .arg("--output")
+            .arg(&output_path)
+            .arg(input_path.clone())
+            .output()
+            .expect("Error running sops");
+
+        // Change permissions back before testing something so the file can easily be deleted
+        std::fs::set_permissions(&output_path, std::fs::Permissions::from_mode(0o600))
+            .expect("Cannot change mode");
+
+        assert!(
+            !output.status.success(),
+            "SOPS succeeded to encrypt a YAML file to a read-only location"
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("Could not open output file for writing")
+                && stderr.contains(": permission denied"),
+            "Comment was not encrypted; stderr: {:?}",
+            stderr
         );
     }
 }

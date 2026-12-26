@@ -41,6 +41,7 @@ name = "functional-tests"
 version = "0.1.0"
 dependencies = [
  "lazy_static",
+ "libc",
  "serde",
  "serde_derive",
  "serde_json",
