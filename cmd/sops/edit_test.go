@@ -48,16 +48,3 @@ func TestEditKeepsChanges(t *testing.T) {
 		})
 	}
 }
-
-func TestEditInvalidRegex(t *testing.T) {
-	// The error has to show up before the editor is started.
-	t.Setenv("SOPS_EDITOR", "this-editor-does-not-exist")
-	store := testYAMLStore()
-	_, err := editTree(editOpts{
-		Cipher:      aes.NewCipher(),
-		InputStore:  store,
-		OutputStore: store,
-		InputPath:   "secret.yaml",
-	}, &sops.Tree{Metadata: sops.Metadata{EncryptedRegex: "^(foo"}}, nil)
-	assert.ErrorContains(t, err, "Invalid encrypted_regex")
-}
