@@ -743,14 +743,14 @@ func main() {
 							return toExitError(err)
 						}
 						return groups.Add(groups.AddOpts{
-							InputPath:      c.String("file"),
-							InPlace:        c.Bool("in-place"),
-							InputStore:     inputStore,
-							OutputStore:    outputStore,
-							Group:          group,
-							GroupThreshold: c.Int("shamir-secret-sharing-threshold"),
-							KeyServices:    keyservices(c),
-							OutputMode:     c.String("output-mode"),
+							InputPath:       c.String("file"),
+							InPlace:         c.Bool("in-place"),
+							InputStore:      inputStore,
+							OutputStore:     outputStore,
+							Group:           group,
+							ShamirThreshold: c.Int("shamir-secret-sharing-threshold"),
+							KeyServices:     keyservices(c),
+							OutputMode:      c.String("output-mode"),
 						})
 					},
 				},
@@ -797,14 +797,14 @@ func main() {
 							return toExitError(err)
 						}
 						return groups.Delete(groups.DeleteOpts{
-							InputPath:      c.String("file"),
-							InPlace:        c.Bool("in-place"),
-							InputStore:     inputStore,
-							OutputStore:    outputStore,
-							Group:          uint(group),
-							GroupThreshold: c.Int("shamir-secret-sharing-threshold"),
-							KeyServices:    keyservices(c),
-							OutputMode:     c.String("output-mode"),
+							InputPath:       c.String("file"),
+							InPlace:         c.Bool("in-place"),
+							InputStore:      inputStore,
+							OutputStore:     outputStore,
+							Group:           uint(group),
+							ShamirThreshold: c.Int("shamir-secret-sharing-threshold"),
+							KeyServices:     keyservices(c),
+							OutputMode:      c.String("output-mode"),
 						})
 					},
 				},

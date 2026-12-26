@@ -17,7 +17,7 @@ type DeleteOpts struct {
 	InputStore      sops.Store
 	OutputStore     sops.Store
 	Group           uint
-	GroupThreshold  int
+	ShamirThreshold int
 	InPlace         bool
 	KeyServices     []keyservice.KeyServiceClient
 	DecryptionOrder []string
@@ -39,8 +39,8 @@ func Delete(opts DeleteOpts) error {
 	}
 	tree.Metadata.KeyGroups = append(tree.Metadata.KeyGroups[:opts.Group], tree.Metadata.KeyGroups[opts.Group+1:]...)
 
-	if opts.GroupThreshold != 0 {
-		tree.Metadata.ShamirThreshold = opts.GroupThreshold
+	if opts.ShamirThreshold != 0 {
+		tree.Metadata.ShamirThreshold = opts.ShamirThreshold
 	}
 
 	if len(tree.Metadata.KeyGroups) < tree.Metadata.ShamirThreshold {
