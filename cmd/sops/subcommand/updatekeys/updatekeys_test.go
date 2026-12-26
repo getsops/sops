@@ -129,3 +129,59 @@ func TestUpdateKeysMixedTypesAlreadyCurrent(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, before, after)
 }
+
+func TestUpdateKeysRemovesAndAddsKeyGroup(t *testing.T) {
+	first, err := agecrypto.GenerateX25519Identity()
+	require.NoError(t, err)
+	second, err := agecrypto.GenerateX25519Identity()
+	require.NoError(t, err)
+	services := []keyservice.KeyServiceClient{keyservice.NewCustomLocalClient(ageTestServer{
+		identities: age.ParsedIdentities{first, second},
+	})}
+	oneGroup := fmt.Sprintf("creation_rules:\n  - key_groups:\n      - age: [%s]\n", first.Recipient())
+	twoGroups := oneGroup + fmt.Sprintf("      - age: [%s]\n", second.Recipient())
+	store := yaml.NewStore(&config.YAMLStoreConfig{})
+	cipher := aes.NewCipher()
+
+	for _, test := range []struct {
+		name      string
+		threshold int
+		groups    []sops.KeyGroup
+		configs   []string
+	}{
+		{"remove a group and add it again", 2, []sops.KeyGroup{
+			{testKey(first.Recipient().String())}, {testKey(second.Recipient().String())},
+		}, []string{oneGroup, twoGroups}},
+		{"add a group to a file with a threshold of 1", 1, []sops.KeyGroup{
+			{testKey(first.Recipient().String())},
+		}, []string{twoGroups}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			tree := sops.Tree{
+				Branches: sops.TreeBranches{{{Key: "secret", Value: "value"}}},
+				Metadata: sops.Metadata{KeyGroups: test.groups, ShamirThreshold: test.threshold},
+			}
+			dataKey, errs := tree.GenerateDataKeyWithKeyServices(services)
+			require.Empty(t, errs)
+			require.NoError(t, common.EncryptTree(common.EncryptTreeOpts{Tree: &tree, Cipher: cipher, DataKey: dataKey}))
+			content, err := store.EmitEncryptedFile(tree)
+			require.NoError(t, err)
+			dir := t.TempDir()
+			input := filepath.Join(dir, "secret.yaml")
+			configuration := filepath.Join(dir, ".sops.yaml")
+			require.NoError(t, os.WriteFile(input, content, 0600))
+			for _, conf := range test.configs {
+				require.NoError(t, os.WriteFile(configuration, []byte(conf), 0600))
+				require.NoError(t, UpdateKeys(Opts{InputPath: input, ConfigPath: configuration, KeyServices: services}))
+			}
+
+			loaded, err := common.LoadEncryptedFile(store, input)
+			require.NoError(t, err)
+			require.Len(t, loaded.Metadata.KeyGroups, 2)
+			require.Equal(t, 2, loaded.Metadata.ShamirThreshold)
+			_, err = common.DecryptTree(common.DecryptTreeOpts{Tree: loaded, Cipher: cipher, KeyServices: services})
+			require.NoError(t, err)
+			require.Equal(t, "value", loaded.Branches[0][0].Value)
+		})
+	}
+}
