@@ -1701,6 +1701,35 @@ func TestEmitAsMap(t *testing.T) {
 	assert.Equal(t, expected, data)
 }
 
+func TestEmitAsMapWithLists(t *testing.T) {
+	branches := TreeBranches{TreeBranch{
+		TreeItem{Key: "users", Value: []interface{}{
+			Comment{Value: "comment"},
+			TreeBranch{
+				TreeItem{Key: Comment{Value: "comment"}, Value: nil},
+				TreeItem{Key: "name", Value: "foo"},
+				TreeItem{Key: "roles", Value: []interface{}{TreeBranch{TreeItem{Key: "id", Value: 1}}}},
+			},
+			[]interface{}{"bar", TreeBranch{TreeItem{Key: "baz", Value: true}}},
+		}},
+		TreeItem{Key: "empty", Value: []interface{}{}},
+	}}
+
+	data, err := EmitAsMap(branches)
+
+	assert.NoError(t, err)
+	assert.Equal(t, map[string]interface{}{
+		"users": []interface{}{
+			map[string]interface{}{
+				"name":  "foo",
+				"roles": []interface{}{map[string]interface{}{"id": 1}},
+			},
+			[]interface{}{"bar", map[string]interface{}{"baz": true}},
+		},
+		"empty": []interface{}{},
+	}, data)
+}
+
 func TestSortKeyGroupIndices(t *testing.T) {
 	t.Run("default order", func(t *testing.T) {
 		group := KeyGroup{&hcvault.MasterKey{}, &age.MasterKey{}, &pgp.MasterKey{}}
