@@ -14,7 +14,6 @@ import (
 	"github.com/getsops/sops/v3/keyservice"
 	"github.com/getsops/sops/v3/logging"
 	"github.com/getsops/sops/v3/publish"
-	"github.com/getsops/sops/v3/version"
 
 	"github.com/sirupsen/logrus"
 )
@@ -98,12 +97,22 @@ func Run(opts Opts) error {
 				common.PrettyPrintDiffs(diffs)
 			}
 
-			tree.Metadata = sops.Metadata{
-				KeyGroups:         conf.KeyGroups,
-				UnencryptedSuffix: conf.UnencryptedSuffix,
-				EncryptedSuffix:   conf.EncryptedSuffix,
-				Version:           version.Version,
-				ShamirThreshold:   conf.ShamirThreshold,
+			tree.Metadata = common.MetadataFromEncryptionConfig(common.EncryptConfig{
+				KeyGroups:               conf.KeyGroups,
+				UnencryptedSuffix:       conf.UnencryptedSuffix,
+				EncryptedSuffix:         conf.EncryptedSuffix,
+				UnencryptedRegex:        conf.UnencryptedRegex,
+				EncryptedRegex:          conf.EncryptedRegex,
+				UnencryptedCommentRegex: conf.UnencryptedCommentRegex,
+				EncryptedCommentRegex:   conf.EncryptedCommentRegex,
+				MACOnlyEncrypted:        conf.MACOnlyEncrypted,
+				GroupThreshold:          conf.ShamirThreshold,
+			})
+			// Same default as when encrypting a file. Files without any of these settings
+			// are decrypted with the default suffix, so it also has to be used here.
+			if conf.UnencryptedSuffix == "" && conf.EncryptedSuffix == "" && conf.UnencryptedRegex == "" &&
+				conf.EncryptedRegex == "" && conf.UnencryptedCommentRegex == "" && conf.EncryptedCommentRegex == "" {
+				tree.Metadata.UnencryptedSuffix = sops.DefaultUnencryptedSuffix
 			}
 
 			dataKey, errs := tree.GenerateDataKeyWithKeyServices(opts.KeyServices)

@@ -36,7 +36,7 @@ type editOpts struct {
 
 type editExampleOpts struct {
 	editOpts
-	encryptConfig
+	common.EncryptConfig
 }
 
 type runEditorUntilOkOpts struct {
@@ -60,7 +60,7 @@ func editExample(opts editExampleOpts) ([]byte, error) {
 	}
 	tree := sops.Tree{
 		Branches: branches,
-		Metadata: metadataFromEncryptionConfig(opts.encryptConfig),
+		Metadata: common.MetadataFromEncryptionConfig(opts.EncryptConfig),
 		FilePath: path,
 	}
 
