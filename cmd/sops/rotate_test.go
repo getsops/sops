@@ -5,10 +5,12 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/urfave/cli"
 
 	"github.com/getsops/sops/v3"
 	"github.com/getsops/sops/v3/aes"
 	"github.com/getsops/sops/v3/age"
+	"github.com/getsops/sops/v3/cmd/sops/codes"
 	"github.com/getsops/sops/v3/keys"
 )
 
@@ -46,6 +48,42 @@ func TestRotateRemovesRepeatedMasterKey(t *testing.T) {
 
 			require.NoError(t, os.WriteFile(path, rotated, 0600))
 			require.Equal(t, "secret: value\n", decryptTestFile(t, path))
+		})
+	}
+}
+
+func TestRotateEncryptionContext(t *testing.T) {
+	const arn = "arn:aws:kms:us-east-1:123456789012:key/a"
+
+	for _, tt := range []struct {
+		name     string
+		args     []string
+		expected string
+		wantErr  bool
+	}{
+		{name: "none", expected: arn},
+		{name: "empty", args: []string{"--encryption-context", ""}, expected: arn},
+		{name: "valid", args: []string{"--encryption-context", "app:web"}, expected: arn + "|app:web"},
+		{name: "without value", args: []string{"--encryption-context", "app"}, wantErr: true},
+		{name: "one of two without value", args: []string{"--encryption-context", "app:web,env"}, wantErr: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var opts rotateOpts
+			var err error
+			app := cli.NewApp()
+			app.Flags = []cli.Flag{cli.StringFlag{Name: "add-kms"}, cli.StringFlag{Name: "encryption-context"}}
+			app.Action = func(c *cli.Context) { opts, err = getRotateOpts(c, "", nil, nil, nil, nil) }
+			require.NoError(t, app.Run(append([]string{"sops", "--add-kms", arn}, tt.args...)))
+
+			if tt.wantErr {
+				var exitErr *cli.ExitError
+				require.ErrorAs(t, err, &exitErr)
+				require.Equal(t, codes.ErrorInvalidKMSEncryptionContextFormat, exitErr.ExitCode())
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, opts.AddMasterKeys, 1)
+			require.Equal(t, tt.expected, opts.AddMasterKeys[0].ToString())
 		})
 	}
 }

@@ -36,7 +36,7 @@ type editOpts struct {
 
 type editExampleOpts struct {
 	editOpts
-	encryptConfig
+	common.EncryptConfig
 }
 
 type runEditorUntilOkOpts struct {
@@ -60,7 +60,7 @@ func editExample(opts editExampleOpts) ([]byte, error) {
 	}
 	tree := sops.Tree{
 		Branches: branches,
-		Metadata: metadataFromEncryptionConfig(opts.encryptConfig),
+		Metadata: common.MetadataFromEncryptionConfig(opts.EncryptConfig),
 		FilePath: path,
 	}
 
@@ -280,6 +280,9 @@ func runEditorUntilOk(opts runEditorUntilOkOpts) error {
 			// The file is not actually encrypted, but it contains SOPS
 			// metadata
 			t, err := opts.InputStore.LoadEncryptedFile(edited)
+			if err == nil {
+				err = t.Metadata.CheckRegexes()
+			}
 			if err != nil {
 				log.WithField(
 					"error",
