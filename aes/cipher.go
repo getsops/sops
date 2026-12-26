@@ -121,9 +121,7 @@ func (c Cipher) Decrypt(ciphertext string, key []byte, additionalData string) (p
 	if err != nil {
 		return nil, err
 	}
-	if c.stash != nil {
-		c.stash[stashKey{plaintext: plaintext, additionalData: additionalData}] = encryptedValue.iv
-	}
+	c.stash[stashKey{plaintext: plaintext, additionalData: additionalData}] = encryptedValue.iv
 	return plaintext, nil
 }
 
@@ -150,7 +148,7 @@ func (c Cipher) Encrypt(plaintext interface{}, key []byte, additionalData string
 		return "", fmt.Errorf("Could not initialize AES GCM encryption cipher: %s", err)
 	}
 	var iv []byte
-	if stash, ok := c.stash[stashKey{plaintext: plaintext, additionalData: additionalData}]; ok && len(stash) > 0 {
+	if stash, ok := c.stash[stashKey{plaintext: plaintext, additionalData: additionalData}]; ok && len(stash) == nonceSize {
 		iv = stash
 	} else {
 		iv = make([]byte, nonceSize)
@@ -159,7 +157,7 @@ func (c Cipher) Encrypt(plaintext interface{}, key []byte, additionalData string
 			return "", fmt.Errorf("Could not generate random bytes for IV: %s", err)
 		}
 	}
-	gcm, err := cipher.NewGCMWithNonceSize(aescipher, len(iv))
+	gcm, err := cipher.NewGCMWithNonceSize(aescipher, nonceSize)
 	if err != nil {
 		return "", fmt.Errorf("Could not create GCM: %s", err)
 	}

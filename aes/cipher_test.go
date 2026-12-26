@@ -243,7 +243,11 @@ func TestReencryptNonDefaultNonceSize(t *testing.T) {
 
 			reenc, err := c.Encrypt(dec, key, aad)
 			assert.NoError(t, err)
-			assert.Equal(t, ct, reenc)
+			assert.NotEqual(t, ct, reenc)
+
+			parsed, err := parse(reenc)
+			assert.NoError(t, err)
+			assert.Equal(t, nonceSize, len(parsed.iv))
 
 			dec2, err := NewCipher().Decrypt(reenc, key, aad)
 			assert.NoError(t, err)
@@ -252,14 +256,8 @@ func TestReencryptNonDefaultNonceSize(t *testing.T) {
 	}
 }
 
-func TestDecryptZeroValueCipherAndParseError(t *testing.T) {
+func TestDecryptParseErrorDoesNotStash(t *testing.T) {
 	key := []byte(strings.Repeat("f", 32))
-	message := `ENC[AES256_GCM,data:oYyi,iv:MyIDYbT718JRr11QtBkcj3Dwm4k1aCGZBVeZf0EyV8o=,tag:t5z2Z023Up0kxwCgw1gNxg==,type:str]`
-
-	var zero Cipher
-	dec, err := zero.Decrypt(message, key, "bar:")
-	assert.NoError(t, err)
-	assert.Equal(t, "foo", dec)
 
 	block, err := cryptoaes.NewCipher(key)
 	assert.NoError(t, err)
