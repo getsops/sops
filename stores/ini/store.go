@@ -202,6 +202,7 @@ func (store *Store) EmitEncryptedFile(in sops.Tree) ([]byte, error) {
 	branches, err := stores.SerializeMetadata(in, stores.MetadataOpts{
 		Flatten:        stores.MetadataFlattenBelowTop,
 		EscapeNewlines: true,
+		EmitOnlyOnce:   true,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("Error marshaling metadata: %s", err)
