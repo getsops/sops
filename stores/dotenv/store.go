@@ -2,6 +2,7 @@ package dotenv //import "github.com/getsops/sops/v3/stores/dotenv"
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -121,8 +122,10 @@ func (store *Store) EmitValue(v interface{}) ([]byte, error) {
 		return store.EmitPlainFile(v)
 	case sops.TreeBranch:
 		return store.EmitPlainFile(sops.TreeBranches{v})
+	case nil:
+		return nil, errors.New("the dotenv store does not support nil/null values")
 	default:
-		if v == nil || stores.IsComplexValue(v) {
+		if stores.IsComplexValue(v) {
 			return nil, fmt.Errorf("the dotenv store only supports emitting simple values, got %T", v)
 		}
 		return []byte(stores.ValToString(v)), nil

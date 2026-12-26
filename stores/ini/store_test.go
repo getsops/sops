@@ -355,7 +355,7 @@ bool  = true
 		input         interface{}
 		expectedError string
 	}{
-		{nil, "the INI store only supports emitting simple values, got <nil>"},
+		{nil, "the INI store does not support nil/null values"},
 		{make([]interface{}, 0), "the INI store only supports emitting simple values, got []interface {}"},
 	} {
 		out, err := s.EmitValue(tc.input)

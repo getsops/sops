@@ -2,6 +2,7 @@ package ini //import "github.com/getsops/sops/v3/stores/ini"
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -226,8 +227,10 @@ func (store *Store) EmitValue(v interface{}) ([]byte, error) {
 		return store.encodeTree(v)
 	case sops.TreeBranch:
 		return store.encodeTree(sops.TreeBranches{v})
+	case nil:
+		return nil, errors.New("the INI store does not support nil/null values")
 	default:
-		if v == nil || stores.IsComplexValue(v) {
+		if stores.IsComplexValue(v) {
 			return nil, fmt.Errorf("the INI store only supports emitting simple values, got %T", v)
 		}
 		return []byte(stores.ValToString(v)), nil
