@@ -905,7 +905,7 @@ func (m *Metadata) UpdateMasterKeysWithKeyServicesContext(ctx context.Context, d
 			"quorum": m.ShamirThreshold,
 			"parts":  len(m.KeyGroups),
 		}).Info("Splitting data key with Shamir Secret Sharing")
-		parts, err = shamir.Split(dataKey, len(m.KeyGroups), int(m.ShamirThreshold))
+		parts, err = shamir.Split(dataKey, len(m.KeyGroups), m.ShamirThreshold)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("could not split data key into parts for Shamir: %s", err))
 			return
