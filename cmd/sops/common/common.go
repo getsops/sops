@@ -38,6 +38,36 @@ const (
 	DefaultOutputMode = OutputModeDefault
 )
 
+// EncryptConfig contains the settings that are used to encrypt a file.
+type EncryptConfig struct {
+	UnencryptedSuffix       string
+	EncryptedSuffix         string
+	UnencryptedRegex        string
+	EncryptedRegex          string
+	UnencryptedCommentRegex string
+	EncryptedCommentRegex   string
+	MACOnlyEncrypted        bool
+	KeyGroups               []sops.KeyGroup
+	GroupThreshold          int
+}
+
+// MetadataFromEncryptionConfig returns the metadata of a new file that is
+// encrypted with the given settings.
+func MetadataFromEncryptionConfig(config EncryptConfig) sops.Metadata {
+	return sops.Metadata{
+		KeyGroups:               config.KeyGroups,
+		UnencryptedSuffix:       config.UnencryptedSuffix,
+		EncryptedSuffix:         config.EncryptedSuffix,
+		UnencryptedRegex:        config.UnencryptedRegex,
+		EncryptedRegex:          config.EncryptedRegex,
+		UnencryptedCommentRegex: config.UnencryptedCommentRegex,
+		EncryptedCommentRegex:   config.EncryptedCommentRegex,
+		MACOnlyEncrypted:        config.MACOnlyEncrypted,
+		Version:                 version.Version,
+		ShamirThreshold:         config.GroupThreshold,
+	}
+}
+
 var log *logrus.Logger
 
 func init() {
