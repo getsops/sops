@@ -194,6 +194,8 @@ func editTreeImpl(tmpfile *os.File, tmpfileName string, opts editOpts, tree *sop
 		return createError(err)
 	}
 
+	oldKeyGroups, oldShamirThreshold := tree.Metadata.KeyGroups, tree.Metadata.ShamirThreshold
+
 	// Let the user edit the file
 	err = runEditorUntilOk(runEditorUntilOkOpts{
 		InputStore:     opts.InputStore,
@@ -204,6 +206,18 @@ func editTreeImpl(tmpfile *os.File, tmpfileName string, opts editOpts, tree *sop
 		Tree:           tree})
 	if err != nil {
 		return createError(err)
+	}
+
+	// If the user changed the master keys, the data key has to be encrypted again
+	keysChanged := tree.Metadata.ShamirThreshold != oldShamirThreshold
+	for _, diff := range common.DiffKeyGroups(oldKeyGroups, tree.Metadata.KeyGroups, false) {
+		keysChanged = keysChanged || len(diff.Added) > 0 || len(diff.Removed) > 0
+	}
+	if keysChanged {
+		errs := tree.Metadata.UpdateMasterKeysWithKeyServices(dataKey, opts.KeyServices)
+		if len(errs) > 0 {
+			return createError(common.NewExitError(fmt.Sprintf("Error encrypting the data key with one or more master keys: %s", errs), codes.CouldNotRetrieveKey))
+		}
 	}
 
 	// Encrypt the file
@@ -227,8 +241,11 @@ func editTreeImpl(tmpfile *os.File, tmpfileName string, opts editOpts, tree *sop
 
 const pressKeyMsg = "Press enter to return to the editor, or Ctrl+C to exit."
 
-func waitForKeyPress() {
-	bufio.NewReader(os.Stdin).ReadByte()
+func waitForKeyPress() error {
+	if _, err := bufio.NewReader(os.Stdin).ReadByte(); err != nil {
+		return common.NewExitError(fmt.Sprintf("Could not wait for a key press: %s", err), codes.CouldNotReadInputFile)
+	}
+	return nil
 }
 
 func runEditorUntilOk(opts runEditorUntilOkOpts) error {
@@ -254,7 +271,9 @@ func runEditorUntilOk(opts runEditorUntilOkOpts) error {
 				"error",
 				err,
 			).Errorf("Could not load tree, probably due to invalid syntax. " + pressKeyMsg)
-			waitForKeyPress()
+			if err := waitForKeyPress(); err != nil {
+				return err
+			}
 			continue
 		}
 		if opts.ShowMasterKeys {
@@ -269,7 +288,9 @@ func runEditorUntilOk(opts runEditorUntilOkOpts) error {
 					"error",
 					err,
 				).Errorf("SOPS metadata is invalid. " + pressKeyMsg)
-				waitForKeyPress()
+				if err := waitForKeyPress(); err != nil {
+					return err
+				}
 				continue
 			}
 			// Replace the whole tree, because otherwise newBranches would
@@ -283,7 +304,9 @@ func runEditorUntilOk(opts runEditorUntilOkOpts) error {
 					"error",
 					userErr.UserError(),
 				).Errorf("Tree not valid for encryption. " + pressKeyMsg)
-				waitForKeyPress()
+				if err := waitForKeyPress(); err != nil {
+					return err
+				}
 				continue
 			}
 			opts.Tree.Branches = newBranches
@@ -297,7 +320,9 @@ func runEditorUntilOk(opts runEditorUntilOkOpts) error {
 		}
 		if opts.Tree.Metadata.MasterKeyCount() == 0 {
 			log.Error("No master keys were provided, so sops can't encrypt the file. " + pressKeyMsg)
-			waitForKeyPress()
+			if err := waitForKeyPress(); err != nil {
+				return err
+			}
 			continue
 		}
 		break

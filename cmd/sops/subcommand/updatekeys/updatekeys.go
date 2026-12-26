@@ -47,7 +47,10 @@ func updateFile(opts Opts) error {
 	if err != nil {
 		return err
 	}
-	store := common.DefaultStoreForPathOrFormat(sc, opts.InputPath, opts.InputType)
+	store, err := common.DefaultStoreForPathOrFormat(sc, opts.InputPath, opts.InputType)
+	if err != nil {
+		return fmt.Errorf("invalid --input-type: %w", err)
+	}
 	log.Printf("Syncing keys for file %s", opts.InputPath)
 	tree, err := common.LoadEncryptedFile(store, opts.InputPath)
 	if err != nil {

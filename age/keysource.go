@@ -94,6 +94,9 @@ func MasterKeysFromRecipients(commaSeparatedRecipients string) ([]*MasterKey, er
 
 	var keys []*MasterKey
 	for _, recipient := range recipients {
+		if strings.TrimSpace(recipient) == "" {
+			continue
+		}
 		key, err := MasterKeyFromRecipient(recipient)
 		if err != nil {
 			return nil, err
