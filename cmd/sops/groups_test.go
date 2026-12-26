@@ -36,13 +36,13 @@ func TestGroupsAdd(t *testing.T) {
 			require.NoError(t, err)
 
 			err = groups.Add(groups.AddOpts{
-				InputPath:      path,
-				InputStore:     testYAMLStore(),
-				OutputStore:    testYAMLStore(),
-				Group:          tt.group,
-				GroupThreshold: tt.threshold,
-				InPlace:        true,
-				KeyServices:    testKeyServices(),
+				InputPath:       path,
+				InputStore:      testYAMLStore(),
+				OutputStore:     testYAMLStore(),
+				Group:           tt.group,
+				ShamirThreshold: tt.threshold,
+				InPlace:         true,
+				KeyServices:     testKeyServices(),
 			})
 			after, readErr := os.ReadFile(path)
 			require.NoError(t, readErr)
@@ -79,13 +79,13 @@ func TestGroupsDelete(t *testing.T) {
 			require.NoError(t, err)
 
 			err = groups.Delete(groups.DeleteOpts{
-				InputPath:      path,
-				InputStore:     testYAMLStore(),
-				OutputStore:    testYAMLStore(),
-				Group:          tt.index,
-				GroupThreshold: tt.threshold,
-				InPlace:        true,
-				KeyServices:    testKeyServices(),
+				InputPath:       path,
+				InputStore:      testYAMLStore(),
+				OutputStore:     testYAMLStore(),
+				Group:           tt.index,
+				ShamirThreshold: tt.threshold,
+				InPlace:         true,
+				KeyServices:     testKeyServices(),
 			})
 			after, readErr := os.ReadFile(path)
 			require.NoError(t, readErr)

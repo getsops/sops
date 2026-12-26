@@ -106,7 +106,7 @@ func Run(opts Opts) error {
 				UnencryptedCommentRegex: conf.UnencryptedCommentRegex,
 				EncryptedCommentRegex:   conf.EncryptedCommentRegex,
 				MACOnlyEncrypted:        conf.MACOnlyEncrypted,
-				GroupThreshold:          conf.ShamirThreshold,
+				ShamirThreshold:         conf.ShamirThreshold,
 			})
 			// Same default as when encrypting a file. Files without any of these settings
 			// are decrypted with the default suffix, so it also has to be used here.
