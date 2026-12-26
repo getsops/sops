@@ -422,6 +422,17 @@ creation_rules:
     kms: default
 `)
 
+var sampleConfigWithPathRegexList = []byte(`
+creation_rules:
+  - path_regex:
+      - 'hosts/example/secrets\.yaml$'
+      - 'hosts/example/services/service-1/private-key\.pem$'
+      - 'hosts/example/services/service-2/(private-key\.pem|access-token)$'
+    kms: list-rule
+  - path_regex: 'other/.*'
+    kms: other-rule
+`)
+
 func parseConfigFile(confBytes []byte, t *testing.T) *configFile {
 	conf := &configFile{}
 	err := conf.load(confBytes)
@@ -586,6 +597,118 @@ func TestLoadConfigFileWithInvalidComplicatedRegexp(t *testing.T) {
 	conf, err := parseCreationRuleForFile(parseConfigFile(sampleConfigWithInvalidComplicatedRegexp, t), "/conf/path", "stage/prod/api.yml", nil)
 	assert.Equal(t, "can not compile regexp: error parsing regexp: invalid escape sequence: `\\K`", err.Error())
 	assert.Nil(t, conf)
+}
+
+func TestLoadConfigFileWithPathRegexList(t *testing.T) {
+	for _, filePath := range []string{
+		"hosts/example/secrets.yaml",
+		"hosts/example/services/service-1/private-key.pem",
+		"hosts/example/services/service-2/private-key.pem",
+		"hosts/example/services/service-2/access-token",
+	} {
+		conf, err := parseCreationRuleForFile(parseConfigFile(sampleConfigWithPathRegexList, t), "/conf/path", filePath, nil)
+		assert.Nil(t, err)
+		assert.Equal(t, "list-rule", conf.KeyGroups[0][0].ToString())
+	}
+
+	conf, err := parseCreationRuleForFile(parseConfigFile(sampleConfigWithPathRegexList, t), "/conf/path", "other/file.yaml", nil)
+	assert.Nil(t, err)
+	assert.Equal(t, "other-rule", conf.KeyGroups[0][0].ToString())
+
+	conf, err = parseCreationRuleForFile(parseConfigFile(sampleConfigWithPathRegexList, t), "/conf/path", "hosts/example/other.yaml", nil)
+	assert.Nil(t, conf)
+	assert.ErrorContains(t, err, "no matching creation rules found")
+}
+
+func TestLoadConfigFileWithSinglePathRegex(t *testing.T) {
+	config := []byte(`
+creation_rules:
+  - path_regex: 'secrets\.yaml$'
+    kms: single-rule
+`)
+	conf, err := parseCreationRuleForFile(parseConfigFile(config, t), "/conf/path", "secrets.yaml", nil)
+	assert.Nil(t, err)
+	assert.Equal(t, "single-rule", conf.KeyGroups[0][0].ToString())
+
+	conf, err = parseCreationRuleForFile(parseConfigFile(config, t), "/conf/path", "other.yaml", nil)
+	assert.Nil(t, conf)
+	assert.ErrorContains(t, err, "no matching creation rules found")
+}
+
+func TestLoadConfigFileWithInvalidPathRegexList(t *testing.T) {
+	config := []byte(`
+creation_rules:
+  - path_regex:
+      - 'secrets\.yaml$'
+      - 'prod/(.*'
+    kms: invalid-rule
+`)
+	conf, err := parseCreationRuleForFile(parseConfigFile(config, t), "/conf/path", "secrets.yaml", nil)
+	assert.Nil(t, conf)
+	assert.ErrorContains(t, err, "can not compile regexp")
+}
+
+func TestLoadConfigFileWithNonStringPathRegexListItem(t *testing.T) {
+	config := []byte(`
+creation_rules:
+  - path_regex:
+      - 'secrets\.yaml$'
+      - 123
+    kms: invalid-rule
+`)
+	conf, err := parseCreationRuleForFile(parseConfigFile(config, t), "/conf/path", "secrets.yaml", nil)
+	assert.Nil(t, conf)
+	assert.ErrorContains(t, err, "invalid path_regex configuration")
+}
+
+func TestLoadConfigFileWithEmptyPathRegex(t *testing.T) {
+	singleEmptyString := []byte(`
+creation_rules:
+  - path_regex: ""
+    kms: fallback
+`)
+	conf, err := parseCreationRuleForFile(parseConfigFile(singleEmptyString, t), "/conf/path", "any/file.yaml", nil)
+	assert.Nil(t, err)
+	assert.Equal(t, "fallback", conf.KeyGroups[0][0].ToString())
+
+	missing := []byte(`
+creation_rules:
+  - kms: fallback
+`)
+	conf, err = parseCreationRuleForFile(parseConfigFile(missing, t), "/conf/path", "any/file.yaml", nil)
+	assert.Nil(t, err)
+	assert.Equal(t, "fallback", conf.KeyGroups[0][0].ToString())
+
+	emptyList := []byte(`
+creation_rules:
+  - path_regex: []
+    kms: fallback
+`)
+	conf, err = parseCreationRuleForFile(parseConfigFile(emptyList, t), "/conf/path", "any/file.yaml", nil)
+	assert.Nil(t, conf)
+	assert.ErrorContains(t, err, "no matching creation rules found")
+}
+
+func TestLoadConfigFileWithDestinationRulePathRegexList(t *testing.T) {
+	config := []byte(`
+destination_rules:
+  - path_regex:
+      - '^s3/.*'
+      - '^gcs/.*'
+    s3_bucket: "foobar"
+    s3_prefix: "test/"
+    recreation_rule:
+      kms: recreation
+`)
+	for _, filePath := range []string{"s3/secrets.yaml", "gcs/secrets.yaml"} {
+		conf, err := parseDestinationRuleForFile(parseConfigFile(config, t), filePath, nil)
+		assert.Nil(t, err)
+		assert.NotNil(t, conf.Destination)
+	}
+
+	conf, err := parseDestinationRuleForFile(parseConfigFile(config, t), "other/secrets.yaml", nil)
+	assert.Nil(t, conf)
+	assert.ErrorContains(t, err, "no matching destination found in config")
 }
 
 func TestLoadConfigFileWithComplicatedRegexp(t *testing.T) {
