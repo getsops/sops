@@ -2421,7 +2421,7 @@ func getEncryptConfig(c *cli.Context, fileName string, inputStore common.Store, 
 		EncryptedCommentRegex:   encryptedCommentRegex,
 		MACOnlyEncrypted:        macOnlyEncrypted,
 		KeyGroups:               groups,
-		GroupThreshold:          threshold,
+		ShamirThreshold:         threshold,
 	}, nil
 }
 

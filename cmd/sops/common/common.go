@@ -49,7 +49,7 @@ type EncryptConfig struct {
 	EncryptedCommentRegex   string
 	MACOnlyEncrypted        bool
 	KeyGroups               []sops.KeyGroup
-	GroupThreshold          int
+	ShamirThreshold         int
 }
 
 // MetadataFromEncryptionConfig returns the metadata of a new file that is
@@ -65,7 +65,7 @@ func MetadataFromEncryptionConfig(config EncryptConfig) sops.Metadata {
 		EncryptedCommentRegex:   config.EncryptedCommentRegex,
 		MACOnlyEncrypted:        config.MACOnlyEncrypted,
 		Version:                 version.Version,
-		ShamirThreshold:         config.GroupThreshold,
+		ShamirThreshold:         config.ShamirThreshold,
 	}
 }
 
