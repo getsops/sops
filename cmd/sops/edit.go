@@ -280,6 +280,9 @@ func runEditorUntilOk(opts runEditorUntilOkOpts) error {
 			// The file is not actually encrypted, but it contains SOPS
 			// metadata
 			t, err := opts.InputStore.LoadEncryptedFile(edited)
+			if err == nil {
+				err = t.Metadata.CheckRegexes()
+			}
 			if err != nil {
 				log.WithField(
 					"error",

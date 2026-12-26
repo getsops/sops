@@ -762,3 +762,10 @@ func TestPGPKeySourceFromString(t *testing.T) {
 		t.Error("Fingerprint does not match")
 	}
 }
+
+func TestMasterKeysFromFingerprintStringSkipsEmptyItems(t *testing.T) {
+	keys := MasterKeysFromFingerprintString("AAAA, ,BBBB, ")
+	assert.Len(t, keys, 2)
+	assert.Equal(t, "AAAA", keys[0].Fingerprint)
+	assert.Equal(t, "BBBB", keys[1].Fingerprint)
+}
