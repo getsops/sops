@@ -692,12 +692,16 @@ func main() {
 						if c.NArg() != 0 {
 							return common.NewExitError(fmt.Errorf("error: no positional arguments allowed"), codes.ErrorGeneric)
 						}
+						kmsEncryptionContext, err := parseEncryptionContext(c)
+						if err != nil {
+							return toExitError(err)
+						}
 						var group sops.KeyGroup
 						for _, fp := range pgpFps {
 							group = append(group, pgp.NewMasterKeyFromFingerprint(fp))
 						}
 						for _, arn := range kmsArns {
-							group = append(group, kms.NewMasterKeyFromArn(arn, kms.ParseKMSContext(c.String("encryption-context")), c.String("aws-profile")))
+							group = append(group, kms.NewMasterKeyFromArn(arn, kmsEncryptionContext, c.String("aws-profile")))
 						}
 						for _, kms := range gcpKmses {
 							group = append(group, gcpkms.NewMasterKeyFromResourceID(kms))
@@ -2040,7 +2044,10 @@ func main() {
 		needsCreationRule := isEncryptMode || isRotateMode || isSetMode || isEditMode
 		var config *config.Config
 		if needsCreationRule {
-			kmsEncryptionContext := kms.ParseKMSContext(c.String("encryption-context"))
+			kmsEncryptionContext, err := parseEncryptionContext(c)
+			if err != nil {
+				return toExitError(err)
+			}
 			config, err = loadConfig(c, fileNameOverride, kmsEncryptionContext)
 			if err != nil {
 				return toExitError(err)
@@ -2320,6 +2327,15 @@ func getEncryptConfig(c *cli.Context, fileName string, inputStore common.Store, 
 	}, nil
 }
 
+// parseEncryptionContext returns the KMS encryption context specified by --encryption-context.
+func parseEncryptionContext(c *cli.Context) (map[string]*string, error) {
+	kmsEncryptionContext, err := kms.ParseKMSContextFromString(c.String("encryption-context"))
+	if err != nil {
+		return nil, common.NewExitError(fmt.Sprintf("Invalid KMS encryption context format: %s", err), codes.ErrorInvalidKMSEncryptionContextFormat)
+	}
+	return kmsEncryptionContext, nil
+}
+
 func getMasterKeys(c *cli.Context, kmsEncryptionContext map[string]*string, kmsOptionName string, pgpOptionName string, gcpKmsOptionName string, hckmsOptionName string, azureKvOptionName string, hcVaultTransitOptionName string, ageOptionName string) ([]keys.MasterKey, error) {
 	var masterKeys []keys.MasterKey
 	for _, k := range kms.MasterKeysFromArnString(c.String(kmsOptionName), kmsEncryptionContext, c.String("aws-profile")) {
@@ -2363,9 +2379,9 @@ func getMasterKeys(c *cli.Context, kmsEncryptionContext map[string]*string, kmsO
 }
 
 func getRotateOpts(c *cli.Context, fileName string, inputStore common.Store, outputStore common.Store, svcs []keyservice.KeyServiceClient, decryptionOrder []string) (rotateOpts, error) {
-	kmsEncryptionContext := kms.ParseKMSContext(c.String("encryption-context"))
-	if c.String("encryption-context") != "" && kmsEncryptionContext == nil {
-		return rotateOpts{}, common.NewExitError("Invalid KMS encryption context format", codes.ErrorInvalidKMSEncryptionContextFormat)
+	kmsEncryptionContext, err := parseEncryptionContext(c)
+	if err != nil {
+		return rotateOpts{}, err
 	}
 	addMasterKeys, err := getMasterKeys(c, kmsEncryptionContext, "add-kms", "add-pgp", "add-gcp-kms", "add-hckms", "add-azure-kv", "add-hc-vault-transit", "add-age")
 	if err != nil {
@@ -2539,9 +2555,9 @@ func keyGroups(c *cli.Context, file string, optionalConfig *config.Config) ([]so
 	var hcVaultMkKeys []keys.MasterKey
 	var hckmsMkKeys []keys.MasterKey
 	var ageMasterKeys []keys.MasterKey
-	kmsEncryptionContext := kms.ParseKMSContext(c.String("encryption-context"))
-	if c.String("encryption-context") != "" && kmsEncryptionContext == nil {
-		return nil, common.NewExitError("Invalid KMS encryption context format", codes.ErrorInvalidKMSEncryptionContextFormat)
+	kmsEncryptionContext, err := parseEncryptionContext(c)
+	if err != nil {
+		return nil, err
 	}
 	if c.String("kms") != "" {
 		for _, k := range kms.MasterKeysFromArnString(c.String("kms"), kmsEncryptionContext, c.String("aws-profile")) {
