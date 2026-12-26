@@ -682,61 +682,12 @@ func main() {
 						if err != nil {
 							return toExitError(err)
 						}
-						pgpFps := c.StringSlice("pgp")
-						kmsArns := c.StringSlice("kms")
-						gcpKmses := c.StringSlice("gcp-kms")
-						hckmsKeyIDs := c.StringSlice("hckms")
-						vaultURIs := c.StringSlice("hc-vault-transit")
-						azkvs := c.StringSlice("azure-kv")
-						ageRecipients := c.StringSlice("age")
 						if c.NArg() != 0 {
 							return common.NewExitError(fmt.Errorf("error: no positional arguments allowed"), codes.ErrorGeneric)
 						}
-						kmsEncryptionContext, err := parseEncryptionContext(c)
+						group, err := keyGroupToAdd(c)
 						if err != nil {
 							return toExitError(err)
-						}
-						var group sops.KeyGroup
-						for _, fp := range pgpFps {
-							group = append(group, pgp.NewMasterKeyFromFingerprint(fp))
-						}
-						for _, arn := range kmsArns {
-							group = append(group, kms.NewMasterKeyFromArn(arn, kmsEncryptionContext, c.String("aws-profile")))
-						}
-						for _, kms := range gcpKmses {
-							group = append(group, gcpkms.NewMasterKeyFromResourceID(kms))
-						}
-						for _, keyID := range hckmsKeyIDs {
-							keys, err := hckms.NewMasterKeyFromKeyIDString(keyID)
-							if err != nil {
-								return toExitError(err)
-							}
-							for _, key := range keys {
-								group = append(group, key)
-							}
-						}
-						for _, uri := range vaultURIs {
-							k, err := hcvault.NewMasterKeyFromURI(uri)
-							if err != nil {
-								return toExitError(err)
-							}
-							group = append(group, k)
-						}
-						for _, url := range azkvs {
-							k, err := azkv.NewMasterKeyFromURL(url)
-							if err != nil {
-								return toExitError(err)
-							}
-							group = append(group, k)
-						}
-						for _, recipient := range ageRecipients {
-							keys, err := age.MasterKeysFromRecipients(recipient)
-							if err != nil {
-								return toExitError(err)
-							}
-							for _, key := range keys {
-								group = append(group, key)
-							}
 						}
 						inputStore, err := inputStore(c, c.String("file"))
 						if err != nil {
@@ -2337,38 +2288,45 @@ func parseEncryptionContext(c *cli.Context) (map[string]*string, error) {
 }
 
 func getMasterKeys(c *cli.Context, kmsEncryptionContext map[string]*string, kmsOptionName string, pgpOptionName string, gcpKmsOptionName string, hckmsOptionName string, azureKvOptionName string, hcVaultTransitOptionName string, ageOptionName string) ([]keys.MasterKey, error) {
+	// An option that can be specified more than once has a list of values, of which each can be a comma-separated list.
+	option := func(name string) string {
+		if values := c.StringSlice(name); values != nil {
+			return strings.Join(values, ",")
+		}
+		return c.String(name)
+	}
 	var masterKeys []keys.MasterKey
-	for _, k := range kms.MasterKeysFromArnString(c.String(kmsOptionName), kmsEncryptionContext, c.String("aws-profile")) {
+	for _, k := range kms.MasterKeysFromArnString(option(kmsOptionName), kmsEncryptionContext, c.String("aws-profile")) {
 		masterKeys = append(masterKeys, k)
 	}
-	for _, k := range pgp.MasterKeysFromFingerprintString(c.String(pgpOptionName)) {
+	for _, k := range pgp.MasterKeysFromFingerprintString(option(pgpOptionName)) {
 		masterKeys = append(masterKeys, k)
 	}
-	for _, k := range gcpkms.MasterKeysFromResourceIDString(c.String(gcpKmsOptionName)) {
+	for _, k := range gcpkms.MasterKeysFromResourceIDString(option(gcpKmsOptionName)) {
 		masterKeys = append(masterKeys, k)
 	}
-	hckmsKeys, err := hckms.NewMasterKeyFromKeyIDString(c.String(hckmsOptionName))
+	hckmsKeys, err := hckms.NewMasterKeyFromKeyIDString(option(hckmsOptionName))
 	if err != nil {
 		return nil, err
 	}
 	for _, k := range hckmsKeys {
 		masterKeys = append(masterKeys, k)
 	}
-	azureKeys, err := azkv.MasterKeysFromURLs(c.String(azureKvOptionName))
+	azureKeys, err := azkv.MasterKeysFromURLs(option(azureKvOptionName))
 	if err != nil {
 		return nil, err
 	}
 	for _, k := range azureKeys {
 		masterKeys = append(masterKeys, k)
 	}
-	hcVaultKeys, err := hcvault.NewMasterKeysFromURIs(c.String(hcVaultTransitOptionName))
+	hcVaultKeys, err := hcvault.NewMasterKeysFromURIs(option(hcVaultTransitOptionName))
 	if err != nil {
 		return nil, err
 	}
 	for _, k := range hcVaultKeys {
 		masterKeys = append(masterKeys, k)
 	}
-	ageKeys, err := age.MasterKeysFromRecipients(c.String(ageOptionName))
+	ageKeys, err := age.MasterKeysFromRecipients(option(ageOptionName))
 	if err != nil {
 		return nil, err
 	}
@@ -2376,6 +2334,15 @@ func getMasterKeys(c *cli.Context, kmsEncryptionContext map[string]*string, kmsO
 		masterKeys = append(masterKeys, k)
 	}
 	return masterKeys, nil
+}
+
+// keyGroupToAdd returns the key group specified by the command line options of `groups add`.
+func keyGroupToAdd(c *cli.Context) (sops.KeyGroup, error) {
+	kmsEncryptionContext, err := parseEncryptionContext(c)
+	if err != nil {
+		return nil, err
+	}
+	return getMasterKeys(c, kmsEncryptionContext, "kms", "pgp", "gcp-kms", "hckms", "azure-kv", "hc-vault-transit", "age")
 }
 
 func getRotateOpts(c *cli.Context, fileName string, inputStore common.Store, outputStore common.Store, svcs []keyservice.KeyServiceClient, decryptionOrder []string) (rotateOpts, error) {

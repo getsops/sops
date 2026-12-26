@@ -1,6 +1,7 @@
 package main
 
 import (
+	"io"
 	"os"
 	"testing"
 
@@ -130,6 +131,64 @@ func TestGroupsReportWhyDecryptionFailed(t *testing.T) {
 			require.ErrorAs(t, err, &exitErr)
 			assert.Equal(t, codes.CouldNotRetrieveKey, exitErr.ExitCode())
 			assert.Contains(t, exitErr.Error(), first.Recipient)
+		})
+	}
+}
+
+func TestGroupsAddKeyGroup(t *testing.T) {
+	const (
+		arn   = "arn:aws:kms:us-east-1:123456789012:key/"
+		vault = "https://vault.example.com:8200/v1/transit/keys/"
+		azure = "https://test.vault.azure.net/keys/"
+		gcp   = "projects/p/locations/l/keyRings/r/cryptoKeys/"
+		hw    = "tr-west-1:12345678-1234-1234-1234-12345678901"
+	)
+	isolateAgeEnvironment(t)
+	age1, age2 := newTestAgeKey(t).Recipient, newTestAgeKey(t).Recipient
+
+	for _, tt := range []struct {
+		name     string
+		args     []string
+		expected []string
+		wantErr  string
+	}{
+		{name: "none"},
+		{name: "one", args: []string{"--age", age1}, expected: []string{age1}},
+		{name: "repeated kms", args: []string{"--kms", arn + "a", "--kms", arn + "b"}, expected: []string{arn + "a", arn + "b"}},
+		{name: "list of kms", args: []string{"--kms", arn + "a," + arn + "b"}, expected: []string{arn + "a", arn + "b"}},
+		{name: "list of pgp", args: []string{"--pgp", "AAAA, BBBB"}, expected: []string{"AAAA", "BBBB"}},
+		{name: "list of gcp-kms", args: []string{"--gcp-kms", gcp + "a," + gcp + "b"}, expected: []string{gcp + "a", gcp + "b"}},
+		{name: "list of hckms", args: []string{"--hckms", hw + "0," + hw + "1"}, expected: []string{hw + "0", hw + "1"}},
+		{name: "list of azure-kv", args: []string{"--azure-kv", azure + "a/1," + azure + "b/2"}, expected: []string{azure + "a/1", azure + "b/2"}},
+		{name: "list of hc-vault-transit", args: []string{"--hc-vault-transit", vault + "a," + vault + "b"}, expected: []string{vault + "a", vault + "b"}},
+		{name: "list of age", args: []string{"--age", age1 + "," + age2}, expected: []string{age1, age2}},
+		{name: "empty hc-vault-transit", args: []string{"--hc-vault-transit", "", "--age", age1}, expected: []string{age1}},
+		{name: "empty pgp", args: []string{"--pgp", "", "--age", age1}, expected: []string{age1}},
+		{name: "invalid hc-vault-transit", args: []string{"--hc-vault-transit", "vault"}, wantErr: "missing scheme"},
+		{name: "invalid encryption-context", args: []string{"--kms", arn + "a", "--encryption-context", "foo"}, wantErr: "Invalid KMS encryption context format"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var group sops.KeyGroup
+			var err error
+			app := cli.NewApp()
+			app.Writer = io.Discard
+			for _, name := range []string{"kms", "pgp", "gcp-kms", "hckms", "azure-kv", "hc-vault-transit", "age"} {
+				app.Flags = append(app.Flags, cli.StringSliceFlag{Name: name})
+			}
+			app.Flags = append(app.Flags, cli.StringFlag{Name: "encryption-context"}, cli.StringFlag{Name: "aws-profile"})
+			app.Action = func(c *cli.Context) { group, err = keyGroupToAdd(c) }
+			require.NoError(t, app.Run(append([]string{"sops"}, tt.args...)))
+
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			var actual []string
+			for _, key := range group {
+				actual = append(actual, key.ToString())
+			}
+			assert.Equal(t, tt.expected, actual)
 		})
 	}
 }
