@@ -56,17 +56,9 @@ func Run(opts Opts) error {
 		return errors.New("no destination configured for this file")
 	}
 
-	var destinationPath string
-	if opts.Recursive {
-		destinationPath, err = filepath.Rel(opts.RootPath, opts.InputPath)
-		if err != nil {
-			return err
-		}
-	} else {
-		_, destinationPath = filepath.Split(path)
-	}
-	if opts.OmitExtensions || conf.OmitExtensions {
-		destinationPath = strings.TrimSuffix(destinationPath, filepath.Ext(path))
+	destinationPath, err := getDestinationPath(opts, path, opts.OmitExtensions || conf.OmitExtensions)
+	if err != nil {
+		return err
 	}
 
 	// Check that this is a sops-encrypted file
@@ -189,4 +181,21 @@ func Run(opts Opts) error {
 	}
 
 	return nil
+}
+
+// getDestinationPath returns the path of the file in the destination, always with forward slashes
+func getDestinationPath(opts Opts, path string, omitExtensions bool) (string, error) {
+	_, destinationPath := filepath.Split(path)
+	if opts.Recursive {
+		var err error
+		destinationPath, err = filepath.Rel(opts.RootPath, opts.InputPath)
+		if err != nil {
+			return "", err
+		}
+	}
+	// The name of a file such as .env is not an extension
+	if ext := filepath.Ext(path); omitExtensions && ext != filepath.Base(path) {
+		destinationPath = strings.TrimSuffix(destinationPath, ext)
+	}
+	return filepath.ToSlash(destinationPath), nil
 }
