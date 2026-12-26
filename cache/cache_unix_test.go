@@ -431,3 +431,43 @@ func TestConsumedStreamAfterClear(t *testing.T) {
 		t.Error("expected consumed stream NOT to be cached")
 	}
 }
+
+func TestDevFdRegularFile(t *testing.T) {
+	Enable()
+	t.Cleanup(Disable)
+
+	tempDir := t.TempDir()
+	filePath := filepath.Join(tempDir, "secret.txt")
+	content := []byte("fd backed by regular file")
+	if err := os.WriteFile(filePath, content, 0o600); err != nil {
+		t.Fatalf("failed to write temp file: %v", err)
+	}
+
+	f, err := os.Open(filePath)
+	if err != nil {
+		t.Fatalf("failed to open temp file: %v", err)
+	}
+	defer f.Close()
+
+	fdPath := filepath.Join("/dev/fd", fmt.Sprintf("%d", f.Fd()))
+	linkPath := filepath.Join(tempDir, "fd_link")
+	if err := os.Symlink(fdPath, linkPath); err != nil {
+		t.Fatalf("failed to create symlink to fd: %v", err)
+	}
+
+	b1, err := ReadFile(fdPath)
+	if err != nil {
+		t.Fatalf("first ReadFile on %s failed: %v", fdPath, err)
+	}
+	if !bytes.Equal(b1, content) {
+		t.Errorf("expected %q, got %q", content, b1)
+	}
+
+	b2, err := ReadFile(linkPath)
+	if err != nil {
+		t.Fatalf("second ReadFile via symlink %s failed: %v", linkPath, err)
+	}
+	if !bytes.Equal(b2, content) {
+		t.Errorf("expected %q, got %q", content, b2)
+	}
+}

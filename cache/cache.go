@@ -6,6 +6,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 )
@@ -74,6 +76,20 @@ func Clear() {
 	})
 }
 
+func isFdPath(path string) bool {
+	if path == "/dev/stdin" {
+		return true
+	}
+	for _, prefix := range []string{"/dev/fd/", "/proc/self/fd/"} {
+		if rest, ok := strings.CutPrefix(path, prefix); ok {
+			if fd, err := strconv.Atoi(rest); err == nil && fd >= 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func resolvePath(path string) (string, bool) {
 	if absPath, err := filepath.Abs(path); err == nil {
 		path = absPath
@@ -84,7 +100,10 @@ func resolvePath(path string) (string, bool) {
 	if _, ok := fileStreamCache.Load(path); ok {
 		return path, true
 	}
-	fileInfo, err := statPath(path)
+	if isFdPath(path) {
+		return path, true
+	}
+	fileInfo, err := os.Stat(path)
 	if err != nil || fileInfo.Mode()&os.ModeNamedPipe == 0 {
 		return path, false
 	}
@@ -157,14 +176,6 @@ func readStream(path string) ([]byte, error) {
 		}
 		return b, nil
 	}
-}
-
-// Stat stats path like os.Stat, but stats /dev/fd/N through a duplicate of
-// the descriptor on unix. Callers deciding whether to pass a path to ReadFile
-// should use it instead of os.Stat, which can fail intermittently on
-// /dev/fd/N (e.g. EBADF under concurrency on macOS).
-func Stat(path string) (os.FileInfo, error) {
-	return statPath(path)
 }
 
 // ReadFile reads a file from the given path. When caching is enabled and the
