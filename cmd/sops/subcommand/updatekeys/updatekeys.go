@@ -80,6 +80,10 @@ func updateFile(opts Opts) error {
 		shamirThreshold = opts.ShamirThreshold
 	}
 	shamirThreshold = min(shamirThreshold, len(conf.KeyGroups))
+	if shamirThreshold == 1 && opts.ShamirThreshold != 1 {
+		// The threshold isn't used with a single key group, and 1 is invalid once there are more.
+		shamirThreshold = 0
+	}
 	var shamirThresholdWillChange = tree.Metadata.ShamirThreshold != shamirThreshold
 
 	if !keysWillChange && !shamirThresholdWillChange {
