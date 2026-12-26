@@ -48,7 +48,7 @@ func unset(opts unsetOpts) ([]byte, error) {
 	}
 
 	// Unset the value
-	newBranch, err := tree.Branches[0].Unset(opts.TreePath)
+	newBranch, err := tree.Branches[0].UnsetExtended(opts.TreePath, &tree.Metadata)
 	if err != nil {
 		return nil, err
 	}

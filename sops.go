@@ -293,15 +293,34 @@ func (branch TreeBranch) SetChecked(path []interface{}, value interface{}) (Tree
 	return v.(TreeBranch), changed, nil
 }
 
-func unset(branch interface{}, path []interface{}) (interface{}, error) {
+func unset(branch interface{}, path []interface{}, metadata *Metadata) (interface{}, error) {
 	switch branch := branch.(type) {
 	case TreeBranch:
 		for i, item := range branch {
 			if item.Key == path[0] {
 				if len(path) == 1 {
 					branch = slices.Delete(branch, i, i+1)
+					if metadata != nil && i > 0 {
+						// Here we know that at least one of (un)encrypted_comment_regex is set,
+						// so checking whether this is a comment before testing which of them
+						// is not "" is OK.
+						if c, ok := branch[i-1].Key.(Comment); ok {
+							if metadata.UnencryptedCommentRegex != "" {
+								matched, _ := regexp.Match(metadata.UnencryptedCommentRegex, []byte(c.Value))
+								if matched {
+									branch = slices.Delete(branch, i-1, i)
+								}
+							}
+							if metadata.EncryptedCommentRegex != "" {
+								matched, _ := regexp.Match(metadata.EncryptedCommentRegex, []byte(c.Value))
+								if matched {
+									branch = slices.Delete(branch, i-1, i)
+								}
+							}
+						}
+					}
 				} else {
-					v, err := unset(item.Value, path[1:])
+					v, err := unset(item.Value, path[1:], metadata)
 					if err != nil {
 						return nil, err
 					}
@@ -323,7 +342,7 @@ func unset(branch interface{}, path []interface{}) (interface{}, error) {
 		if len(path) == 1 {
 			branch = slices.Delete(branch, position, position+1)
 		} else {
-			v, err := unset(branch[position], path[1:])
+			v, err := unset(branch[position], path[1:], metadata)
 			if err != nil {
 				return nil, err
 			}
@@ -335,16 +354,31 @@ func unset(branch interface{}, path []interface{}) (interface{}, error) {
 	}
 }
 
-// Unset removes a value on a given tree from the specified path
-func (branch TreeBranch) Unset(path []interface{}) (TreeBranch, error) {
+// Unset removes a value on a given tree from the specified path.
+// If metadata is not passed and UnencryptedCommentRegex or EncryptedCommentRegex is used,
+// an corresponding comment might be kept when the value it should apply to is removed.
+func (branch TreeBranch) UnsetExtended(path []interface{}, metadata *Metadata) (TreeBranch, error) {
 	if len(path) == 0 {
 		return nil, fmt.Errorf("The path must not be empty")
 	}
-	v, err := unset(branch, path)
+	if metadata != nil {
+		// If (un)encrypted_comment_regex is not used, set metadata to nil
+		if metadata.UnencryptedCommentRegex == "" && metadata.EncryptedCommentRegex == "" {
+			metadata = nil
+		}
+	}
+	v, err := unset(branch, path, metadata)
 	if err != nil {
 		return nil, err
 	}
 	return v.(TreeBranch), nil
+}
+
+// Unset removes a value on a given tree from the specified path
+//
+// Deprecated: use UnsetExtended() instead and pass metadata.
+func (branch TreeBranch) Unset(path []interface{}) (TreeBranch, error) {
+	return branch.UnsetExtended(path, nil)
 }
 
 // Tree is the data structure used by sops to represent documents internally
