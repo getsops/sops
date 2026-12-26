@@ -1146,6 +1146,19 @@ func encodeValueForMap(v interface{}) (interface{}, error) {
 	switch v := v.(type) {
 	case TreeBranch:
 		return EmitAsMap([]TreeBranch{v})
+	case []interface{}:
+		list := make([]interface{}, 0, len(v))
+		for _, item := range v {
+			if _, ok := item.(Comment); ok {
+				continue
+			}
+			val, err := encodeValueForMap(item)
+			if err != nil {
+				return nil, err
+			}
+			list = append(list, val)
+		}
+		return list, nil
 	default:
 		return v, nil
 	}
