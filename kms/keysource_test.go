@@ -200,6 +200,36 @@ func TestMasterKeysFromArnString(t *testing.T) {
 	assert.Len(t, MasterKeysFromArnString(s+", ", nil, "foo"), 2)
 }
 
+func TestParseKMSContextFromString(t *testing.T) {
+	value1 := "value1"
+	value2 := "value2"
+	url := "https://example.com:8080"
+	empty := ""
+
+	for in, expected := range map[string]map[string]*string{
+		"":                             nil,
+		"key1:value1":                  {"key1": &value1},
+		"key1:value1,key2:value2":      {"key1": &value1, "key2": &value2},
+		"key1:" + url + ",key2:value2": {"key1": &url, "key2": &value2},
+		"key1:":                        {"key1": &empty},
+	} {
+		out, err := ParseKMSContextFromString(in)
+		assert.NoError(t, err, in)
+		assert.Equal(t, expected, out, in)
+	}
+
+	for in, invalid := range map[string]string{
+		"key1":             `"key1"`,
+		"key1,key2:value2": `"key1"`,
+		"key1:value1,key2": `"key2"`,
+		"key1:value1,":     `""`,
+	} {
+		out, err := ParseKMSContextFromString(in)
+		assert.EqualError(t, err, invalid+" is not a key:value pair", in)
+		assert.Nil(t, out, in)
+	}
+}
+
 func TestParseKMSContext(t *testing.T) {
 	value1 := "value1"
 	value2 := "value2"
