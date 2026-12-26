@@ -140,8 +140,29 @@ func MasterKeysFromArnString(arn string, context map[string]*string, awsProfile 
 	return keys
 }
 
+// ParseKMSContextFromString takes a comma-separated list of KMS context
+// key:value pairs, and returns a map. It returns nil for an empty string.
+func ParseKMSContextFromString(in string) (map[string]*string, error) {
+	if in == "" {
+		return nil, nil
+	}
+	out := make(map[string]*string)
+	for _, kv := range strings.Split(in, ",") {
+		// The value can contain colons as well
+		key, value, found := strings.Cut(kv, ":")
+		if !found {
+			return nil, fmt.Errorf("%q is not a key:value pair", kv)
+		}
+		out[key] = &value
+	}
+	return out, nil
+}
+
 // ParseKMSContext takes either a KMS context map or a comma-separated list of
 // KMS context key:value pairs, and returns a map.
+//
+// Deprecated: Use ParseKMSContextFromString instead, which returns an error if
+// the context is invalid. ParseKMSContext only logs a warning and returns nil.
 func ParseKMSContext(in interface{}) map[string]*string {
 	const nonStringValueWarning = "Encryption context contains a non-string value, context will not be used"
 	out := make(map[string]*string)
@@ -193,7 +214,7 @@ func ParseKMSContext(in interface{}) map[string]*string {
 }
 
 // kmsContextToString converts a dictionary into a string that can be parsed
-// again with ParseKMSContext().
+// again with ParseKMSContextFromString().
 func kmsContextToString(in map[string]*string) string {
 	if len(in) == 0 {
 		return ""
