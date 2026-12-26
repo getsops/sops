@@ -86,6 +86,30 @@ func TestEmitValueSimple(t *testing.T) {
 		value    interface{}
 		expected string
 	}{
+		{
+			sops.TreeBranches{
+				sops.TreeBranch{
+					sops.TreeItem{
+						Key:   "foo",
+						Value: "bar",
+					},
+					sops.TreeItem{
+						Key:   "baz",
+						Value: "bam",
+					},
+				},
+			},
+			"foo=bar\nbaz=bam\n",
+		},
+		{
+			sops.TreeBranch{
+				sops.TreeItem{
+					Key:   "foo",
+					Value: "bar",
+				},
+			},
+			"foo=bar\n",
+		},
 		{8080, "8080"},
 		{1.5, "1.5"},
 		{2.0, "2.0"},
@@ -100,7 +124,6 @@ func TestEmitValueSimple(t *testing.T) {
 
 func TestEmitValueNotSimple(t *testing.T) {
 	for _, value := range []interface{}{
-		BRANCH,
 		[]interface{}{"a", "b"},
 		nil,
 	} {
