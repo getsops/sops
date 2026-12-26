@@ -28,6 +28,27 @@ func TestParseTreePathInvalid(t *testing.T) {
 	}
 }
 
+func TestParseTreePathBrackets(t *testing.T) {
+	for _, tc := range []struct {
+		arg      string
+		expected []interface{}
+	}{
+		{`["a[0]"]`, []interface{}{"a[0]"}},
+		{`['a[0]']`, []interface{}{"a[0]"}},
+		{`["x"]["[y]"][1]`, []interface{}{"x", "[y]", 1}},
+		{`["a["]["b"]`, []interface{}{"a[", "b"}},
+		{`["a]"]`, []interface{}{"a]"}},
+		{`['a"b']`, []interface{}{`a"b`}},
+		{`["a"b"]`, []interface{}{`a"b`}},
+		{`["a"]b"][0]`, []interface{}{`a"]b`, 0}},
+		{`[""]`, []interface{}{""}},
+	} {
+		path, err := parseTreePath(tc.arg)
+		assert.NoError(t, err, tc.arg)
+		assert.Equal(t, tc.expected, path, tc.arg)
+	}
+}
+
 func TestJSONValueToTreeInsertableValue(t *testing.T) {
 	for _, tc := range []struct {
 		json     string
