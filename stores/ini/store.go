@@ -2,6 +2,7 @@ package ini //import "github.com/getsops/sops/v3/stores/ini"
 
 import (
 	"bytes"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -10,6 +11,13 @@ import (
 	"github.com/getsops/sops/v3/config"
 	"github.com/getsops/sops/v3/stores"
 	"gopkg.in/ini.v1"
+)
+
+const (
+	// This is a random string of characters. No lower-case letters must be used!
+	defaultSectionName = "AH8OFMYD6CRGCFIKDAIEPUTHRA1JVQVPQ3B2TTJFIUQEZLGP1LEXTXRTNI9BN6XKBY1IRC"
+	// The name of the default section that gopkg.in/ini.v1 is using
+	oldDefaultSectionName = "DEFAULT"
 )
 
 // Store handles storage of ini data.
@@ -25,7 +33,88 @@ func (store *Store) Name() string {
 	return "ini"
 }
 
+type acceptSectionName func(sectionName string) bool
+
+// getDefaultSectionName returns an acceptable default section name that consists
+// out of random digits and upper-case letters.
+func getDefaultSectionName(accept acceptSectionName) string {
+	// Since go-ini isn't thread-safe, we prefer our fixed default name.
+	if accept(defaultSectionName) {
+		return defaultSectionName
+	}
+	// Only if that one is not acceptable we'll try random candidates.
+	for {
+		candidate := strings.ToUpper(rand.Text())
+		if accept(candidate) {
+			return candidate
+		}
+	}
+}
+
+type sectionEncoder struct {
+	section            *ini.Section
+	lastItem           *ini.Key
+	lastItemHasComment bool
+	hasContent         bool
+}
+
+func newSectionEncoder(section *ini.Section) *sectionEncoder {
+	return &sectionEncoder{
+		section:            section,
+		lastItem:           nil,
+		lastItemHasComment: false,
+		hasContent:         false,
+	}
+}
+
+func (se *sectionEncoder) addTreeItem(item sops.TreeItem) error {
+	se.hasContent = true
+	if comment, ok := item.Key.(sops.Comment); ok {
+		if se.lastItem != nil {
+			if se.lastItemHasComment {
+				se.lastItem.Comment += "\n"
+			}
+			se.lastItem.Comment += iniComment(comment.Value)
+			se.lastItemHasComment = true
+		} else {
+			if se.lastItemHasComment {
+				se.section.Comment += "\n"
+			}
+			se.section.Comment += iniComment(comment.Value)
+			se.lastItemHasComment = true
+		}
+		return nil
+	}
+	key, ok := item.Key.(string)
+	if !ok {
+		return fmt.Errorf("Error encoding key %q: all keys must be strings, got %T", item.Key, item.Key)
+	}
+	var err error
+	se.lastItem, err = se.section.NewKey(key, stores.ValToString(item.Value))
+	if err != nil {
+		return fmt.Errorf("Error encoding key: %s", err)
+	}
+	se.lastItemHasComment = false
+	return nil
+}
+
 func (store Store) encodeTree(branches sops.TreeBranches) ([]byte, error) {
+	dsn := getDefaultSectionName(func(name string) bool {
+		for _, branch := range branches {
+			for _, item := range branch {
+				if _, ok := item.Key.(sops.Comment); ok {
+					continue
+				}
+				// For some reason go-ini checks the upper-case version of a section name
+				// against the default section name...
+				if key, ok := item.Key.(string); ok && strings.ToUpper(key) == name {
+					return false
+				}
+			}
+		}
+		return true
+	})
+	ini.DefaultSection = dsn
 	iniFile := ini.Empty(ini.LoadOptions{
 		AllowNonUniqueSections: true,
 		AllowShadows:           true,
@@ -33,47 +122,44 @@ func (store Store) encodeTree(branches sops.TreeBranches) ([]byte, error) {
 		AllowDuplicateShadowValues: true,
 		PreserveEmptyShadowValues:  true,
 	})
-	iniFile.DeleteSection(ini.DefaultSection)
+	dse := newSectionEncoder(iniFile.Section(dsn))
 	for _, branch := range branches {
 		for _, item := range branch {
 			if _, ok := item.Key.(sops.Comment); ok {
+				err := dse.addTreeItem(item)
+				if err != nil {
+					return nil, err
+				}
 				continue
-			}
-			section, err := iniFile.NewSection(item.Key.(string))
-			if err != nil {
-				return nil, fmt.Errorf("Error encoding section %s: %s", item.Key, err)
 			}
 			itemTree, ok := item.Value.(sops.TreeBranch)
 			if !ok {
-				return nil, fmt.Errorf("Error encoding section: Section values should always be TreeBranches")
+				err := dse.addTreeItem(item)
+				if err != nil {
+					return nil, err
+				}
+				continue
+			}
+			key, ok := item.Key.(string)
+			if !ok {
+				return nil, fmt.Errorf("Error encoding key %q: all keys must be strings, got %T", item.Key, item.Key)
+			}
+			section, err := iniFile.NewSection(key)
+			if err != nil {
+				return nil, fmt.Errorf("Error encoding section %s: %s", key, err)
 			}
 
-			var lastItem *ini.Key
-			lastItemHasComment := false
+			se := newSectionEncoder(section)
 			for _, keyVal := range itemTree {
-				if comment, ok := keyVal.Key.(sops.Comment); ok {
-					if lastItem != nil {
-						if lastItemHasComment {
-							lastItem.Comment += "\n"
-						}
-						lastItem.Comment += iniComment(comment.Value)
-						lastItemHasComment = true
-					} else {
-						if lastItemHasComment {
-							section.Comment += "\n"
-						}
-						section.Comment += iniComment(comment.Value)
-						lastItemHasComment = true
-					}
-				} else {
-					lastItem, err = section.NewKey(keyVal.Key.(string), stores.ValToString(keyVal.Value))
-					if err != nil {
-						return nil, fmt.Errorf("Error encoding key: %s", err)
-					}
-					lastItemHasComment = false
+				err := se.addTreeItem(keyVal)
+				if err != nil {
+					return nil, err
 				}
 			}
 		}
+	}
+	if !dse.hasContent {
+		iniFile.DeleteSection(dsn)
 	}
 	var buffer bytes.Buffer
 	iniFile.WriteTo(&buffer)
@@ -111,6 +197,10 @@ func (store Store) iniFromTreeBranches(branches sops.TreeBranches) ([]byte, erro
 }
 
 func (store Store) treeBranchesFromIni(in []byte) (sops.TreeBranches, error) {
+	dsn := getDefaultSectionName(func(name string) bool {
+		return !bytes.Contains(in, []byte(name))
+	})
+	ini.DefaultSection = dsn
 	iniFile, err := ini.LoadSources(ini.LoadOptions{
 		AllowNonUniqueSections:     true,
 		AllowShadows:               true,
@@ -122,19 +212,23 @@ func (store Store) treeBranchesFromIni(in []byte) (sops.TreeBranches, error) {
 	}
 	var branch sops.TreeBranch
 	for _, section := range iniFile.Sections() {
-
-		item, err := store.treeItemFromSection(section)
+		items, err := store.treeBranchFromSection(section)
 		if err != nil {
 			return sops.TreeBranches{branch}, err
 		}
-		branch = append(branch, item)
+		if section.Name() == dsn {
+			branch = append(branch, items...)
+		} else {
+			branch = append(branch, sops.TreeItem{
+				Key:   section.Name(),
+				Value: items,
+			})
+		}
 	}
 	return sops.TreeBranches{branch}, nil
 }
 
-func (store Store) treeItemFromSection(section *ini.Section) (sops.TreeItem, error) {
-	var sectionItem sops.TreeItem
-	sectionItem.Key = section.Name()
+func (store Store) treeBranchFromSection(section *ini.Section) (sops.TreeBranch, error) {
 	var items sops.TreeBranch
 
 	if section.Comment != "" {
@@ -164,8 +258,7 @@ func (store Store) treeItemFromSection(section *ini.Section) (sops.TreeItem, err
 			}
 		}
 	}
-	sectionItem.Value = items
-	return sectionItem, nil
+	return items, nil
 }
 
 // LoadEncryptedFile loads encrypted INI file's bytes onto a sops.Tree runtime object
