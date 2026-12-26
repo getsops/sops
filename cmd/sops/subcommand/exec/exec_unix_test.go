@@ -116,20 +116,39 @@ func TestExecWithEnvPristineIncludesUserEnv(t *testing.T) {
 	require.NoError(t, err, "child should have HOME even with --pristine when --user is set")
 }
 
-func TestExecWithFileFilenameInDirectory(t *testing.T) {
-	for _, fifo := range []bool{false, true} {
-		t.Run(fmt.Sprintf("fifo=%v", fifo), func(t *testing.T) {
-			out := filepath.Join(t.TempDir(), "out")
-			err := ExecWithFile(ExecOpts{
-				Command:   `case "{}" in */sub/dir/secret.yaml) cat "{}" > "` + out + `";; esac`,
-				Plaintext: []byte("hello"),
-				Fifo:      fifo,
-				Filename:  "sub/dir/secret.yaml",
+func TestExecWithFileFilename(t *testing.T) {
+	for _, tc := range []struct {
+		filename string
+		err      string
+	}{
+		{filename: "secret.yaml"},
+		{filename: "./secret.yaml"},
+		{filename: "secret.yaml/"},
+		{filename: "sub/../secret.yaml"},
+		{filename: "sub/secret.yaml", err: "must not contain a directory"},
+		{filename: "./sub/dir/secret.yaml", err: "must not contain a directory"},
+		{filename: "../secret.yaml", err: "not a local path"},
+		{filename: "/secret.yaml", err: "not a local path"},
+	} {
+		for _, fifo := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s fifo=%v", tc.filename, fifo), func(t *testing.T) {
+				out := filepath.Join(t.TempDir(), "out")
+				err := ExecWithFile(ExecOpts{
+					Command:   `case "{}" in */.sops*/secret.yaml) cat "{}" > "` + out + `";; esac`,
+					Plaintext: []byte("hello"),
+					Fifo:      fifo,
+					Filename:  tc.filename,
+				})
+				if tc.err != "" {
+					require.ErrorContains(t, err, tc.err)
+					assert.NoFileExists(t, out)
+					return
+				}
+				require.NoError(t, err)
+				content, err := os.ReadFile(out)
+				require.NoError(t, err)
+				assert.Equal(t, "hello", string(content))
 			})
-			require.NoError(t, err)
-			content, err := os.ReadFile(out)
-			require.NoError(t, err)
-			assert.Equal(t, "hello", string(content))
-		})
+		}
 	}
 }

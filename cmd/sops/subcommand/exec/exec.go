@@ -78,8 +78,9 @@ func ExecWithFile(opts ExecOpts) error {
 		if filepath.IsAbs(opts.Filename) || !filepath.IsLocal(opts.Filename) {
 			return fmt.Errorf("The provided filename is not a local path.")
 		}
-		if err := os.MkdirAll(filepath.Join(dir, filepath.Dir(opts.Filename)), 0700); err != nil {
-			return err
+		// The file is created directly in the temporary directory. Names like "./app.yaml" are fine.
+		if filepath.Dir(filepath.Clean(opts.Filename)) != "." {
+			return fmt.Errorf("The provided filename must not contain a directory.")
 		}
 	}
 
