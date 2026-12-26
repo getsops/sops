@@ -10,7 +10,7 @@ import (
 	"github.com/getsops/sops/v3"
 	"github.com/getsops/sops/v3/config"
 	"github.com/getsops/sops/v3/stores"
-	"go.yaml.in/yaml/v3"
+	"go.yaml.in/yaml/v4"
 )
 
 const IndentDefault = 4
@@ -121,7 +121,49 @@ func (store Store) nodeToTreeValue(node *yaml.Node, commentsWereHandled bool, al
 	return nil, nil
 }
 
+func (store Store) mergeBranch(branch sops.TreeBranch, seenKeys map[interface{}]bool) (sops.TreeBranch, error) {
+	var result sops.TreeBranch
+	for _, item := range branch {
+		if _, ok := item.Key.(sops.Comment); ok {
+			result = append(result, item)
+			continue
+		}
+		if _, ok := seenKeys[item.Key]; ok {
+			continue
+		}
+		result = append(result, item)
+		seenKeys[item.Key] = true
+	}
+	return result, nil
+}
+
+func (store Store) merge(value interface{}, seenKeys map[interface{}]bool) (sops.TreeBranch, error) {
+	switch value := value.(type) {
+	case sops.TreeBranch:
+		return store.mergeBranch(value, seenKeys)
+	case []interface{}:
+		var branch sops.TreeBranch
+		for _, item := range value {
+			entry, ok := item.(sops.TreeBranch)
+			if !ok {
+				return nil, fmt.Errorf("map merge requires map or sequence of maps as the value, got %T in sequence", item)
+			}
+			br, err := store.mergeBranch(entry, seenKeys)
+			if err != nil {
+				return nil, err
+			}
+			branch = append(branch, br...)
+		}
+		return branch, nil
+	default:
+		return nil, fmt.Errorf("map merge requires map or sequence of maps as the value, got %T", value)
+	}
+}
+
 func (store Store) appendYamlNodeToTreeBranch(node *yaml.Node, branch sops.TreeBranch, commentsWereHandled bool, aliases *aliasChecker) (sops.TreeBranch, error) {
+	if len(branch) > 0 {
+		return nil, errors.New("Unexpected situation: appendYamlNodeToTreeBranch has non-empty branch input")
+	}
 	err := aliases.value()
 	if err != nil {
 		return nil, err
@@ -132,6 +174,9 @@ func (store Store) appendYamlNodeToTreeBranch(node *yaml.Node, branch sops.TreeB
 	}
 	switch node.Kind {
 	case yaml.DocumentNode:
+		if len(node.Content) > 1 {
+			return nil, fmt.Errorf("Unexpected situation: found document node with %d children", len(node.Content))
+		}
 		for _, item := range node.Content {
 			branch, err = store.appendYamlNodeToTreeBranch(item, branch, false, aliases)
 			if err != nil {
@@ -141,6 +186,9 @@ func (store Store) appendYamlNodeToTreeBranch(node *yaml.Node, branch sops.TreeB
 	case yaml.SequenceNode:
 		return nil, fmt.Errorf("YAML documents that are sequences are not supported")
 	case yaml.MappingNode:
+		seenKeys := make(map[interface{}]bool)
+		var mergeValue *interface{}
+		var mergeIndex int
 		for i := 0; i < len(node.Content); i += 2 {
 			// count the key
 			err = aliases.value()
@@ -163,14 +211,33 @@ func (store Store) appendYamlNodeToTreeBranch(node *yaml.Node, branch sops.TreeB
 			if err != nil {
 				return nil, err
 			}
-			branch = append(branch, sops.TreeItem{
-				Key:   keyValue,
-				Value: valueTV,
-			})
+			if key.Kind == yaml.ScalarNode && key.Value == "<<" && key.ShortTag() == "!!merge" {
+				if mergeValue != nil {
+					return nil, errors.New("merge mapping key already defined")
+				}
+				mergeValue = &valueTV
+				mergeIndex = len(branch)
+			} else {
+				if _, ok := seenKeys[keyValue]; ok {
+					return nil, fmt.Errorf("mapping key %q already defined", keyValue)
+				}
+				seenKeys[keyValue] = true
+				branch = append(branch, sops.TreeItem{
+					Key:   keyValue,
+					Value: valueTV,
+				})
+			}
 			if handleValueComments {
 				branch = store.appendCommentToMap(value.FootComment, branch)
 			}
 			branch = store.appendCommentToMap(key.FootComment, branch)
+		}
+		if mergeValue != nil {
+			slice, err := store.merge(*mergeValue, seenKeys)
+			if err != nil {
+				return nil, err
+			}
+			branch = append(branch[:mergeIndex], append(slice, branch[mergeIndex:]...)...)
 		}
 	case yaml.ScalarNode:
 		// A empty document with a document start marker without comments results in null
@@ -240,16 +307,6 @@ func (store *Store) addCommentsLine(node *yaml.Node, comments []string) []string
 
 // scalarToNode converts a scalar value or a key to a YAML node.
 func scalarToNode(in interface{}) (*yaml.Node, error) {
-	if s, ok := in.(string); ok && strings.HasPrefix(s, "\t") && strings.Contains(s, "\n") {
-		// The YAML library writes multi-line strings as block scalars, but cannot
-		// read a block scalar back whose first line starts with a tab.
-		return &yaml.Node{
-			Kind:  yaml.ScalarNode,
-			Tag:   "!!str",
-			Value: s,
-			Style: yaml.DoubleQuotedStyle,
-		}, nil
-	}
 	node := &yaml.Node{}
 	if err := node.Encode(in); err != nil {
 		return nil, err
@@ -429,12 +486,14 @@ func (store *Store) EmitEncryptedFile(in sops.Tree) ([]byte, error) {
 // sops.TreeBranches runtime object
 func (store *Store) EmitPlainFile(branches sops.TreeBranches) ([]byte, error) {
 	var b bytes.Buffer
-	e := yaml.NewEncoder(io.Writer(&b))
 	indent, err := store.getIndentation()
 	if err != nil {
 		return nil, err
 	}
-	e.SetIndent(indent)
+	d, err := yaml.NewDumper(io.Writer(&b), yaml.WithV3Defaults(), yaml.WithIndent(indent), yaml.WithLineWidth(-1))
+	if err != nil {
+		return nil, err
+	}
 	for _, branch := range branches {
 		// Document root
 		var doc = yaml.Node{}
@@ -448,12 +507,12 @@ func (store *Store) EmitPlainFile(branches sops.TreeBranches) ([]byte, error) {
 		}
 		doc.Content = append(doc.Content, &mapping)
 		// Encode YAML
-		err := e.Encode(&doc)
+		err := d.Dump(&doc)
 		if err != nil {
 			return nil, fmt.Errorf("Error encoding to YAML: %s", err)
 		}
 	}
-	e.Close()
+	d.Close()
 	return b.Bytes(), nil
 }
 
@@ -464,7 +523,17 @@ func (store *Store) EmitValue(v interface{}) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("Error encoding to YAML: %s", err)
 	}
-	return yaml.Marshal(n)
+	var b bytes.Buffer
+	d, err := yaml.NewDumper(io.Writer(&b), yaml.WithV3Defaults(), yaml.WithLineWidth(-1))
+	if err != nil {
+		return nil, err
+	}
+	err = d.Dump(n)
+	if err != nil {
+		return nil, fmt.Errorf("Error encoding to YAML: %s", err)
+	}
+	d.Close()
+	return b.Bytes(), nil
 }
 
 // EmitExample returns the bytes corresponding to an example complex tree

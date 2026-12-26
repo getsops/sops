@@ -14,12 +14,18 @@ key1: value
 key1_a: value
 # ^ comment 1
 ---
-key2: value2`)
+key2: value2
+key3: aa bb cc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr ss tt uu vv ww xx yy zz aa bb cc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr ss tt uu vv ww xx yy zz
+`)
 
 var PLAIN_0 = []byte(`# comment 0
 key1: value
 key1_a: value
 # ^ comment 1
+`)
+
+var PLAIN_1 = []byte(`key2: value2
+key3: aa bb cc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr ss tt uu vv ww xx yy zz aa bb cc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr ss tt uu vv ww xx yy zz
 `)
 
 var BRANCHES = sops.TreeBranches{
@@ -45,6 +51,10 @@ var BRANCHES = sops.TreeBranches{
 		sops.TreeItem{
 			Key:   "key2",
 			Value: "value2",
+		},
+		sops.TreeItem{
+			Key:   "key3",
+			Value: "aa bb cc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr ss tt uu vv ww xx yy zz aa bb cc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr ss tt uu vv ww xx yy zz",
 		},
 	},
 }
@@ -350,11 +360,15 @@ func TestComment6(t *testing.T) {
 }
 
 func TestEmitValue(t *testing.T) {
-	// First iteration: load and store
 	bytes, err := (&Store{}).EmitValue(BRANCHES[0])
 	assert.Nil(t, err)
 	assert.Equal(t, string(PLAIN_0), string(bytes))
 	assert.Equal(t, PLAIN_0, bytes)
+
+	bytes, err = (&Store{}).EmitValue(BRANCHES[1])
+	assert.Nil(t, err)
+	assert.Equal(t, string(PLAIN_1), string(bytes))
+	assert.Equal(t, PLAIN_1, bytes)
 }
 
 func TestComment7(t *testing.T) {
@@ -449,11 +463,17 @@ func TestMultilineStringWithLeadingTab(t *testing.T) {
 			sops.TreeItem{Key: value, Value: "key"},
 		},
 	}
-	expected := `value: "\tfoo\n\tbar\n"
+	expected := `value: |4
+    	foo
+    	bar
 list:
-    - "\tfoo\n\tbar\n"
+    - |2
+      	foo
+      	bar
     - baz
-? "\tfoo\n\tbar\n"
+? |4
+    	foo
+    	bar
 : key
 `
 	bytes, err := (&Store{}).EmitPlainFile(branches)
@@ -465,7 +485,10 @@ list:
 
 	bytes, err = (&Store{}).EmitValue(value)
 	assert.Nil(t, err)
-	assert.Equal(t, "\"\\tfoo\\n\\tbar\\n\"\n", string(bytes))
+	assert.Equal(t, `|4
+    	foo
+    	bar
+`, string(bytes))
 }
 
 func TestHasSopsTopLevelKey(t *testing.T) {
@@ -502,8 +525,20 @@ rootunique:
 	s := new(Store)
 	_, err := s.LoadPlainFile([]byte(data))
 	assert.NotNil(t, err)
-	assert.Equal(t, `yaml: unmarshal errors:
-  line 3: mapping key "hello" already defined at line 2`, err.Error())
+	assert.Equal(t, `yaml: construct errors: line 3: mapping key "hello" already defined at line 2`, err.Error())
+
+	data = `
+foo: bar
+---
+hello: Sops config file
+hello: Duplicates are not ok
+rootunique:
+  key2: "value"
+  key2: "foo"
+`
+	_, err = s.LoadPlainFile([]byte(data))
+	assert.NotNil(t, err)
+	assert.Equal(t, `Error unmarshaling input YAML: mapping key "hello" already defined`, err.Error())
 }
 
 func TestRecursiveAliases(t *testing.T) {
@@ -537,4 +572,171 @@ i: &i [*h,*h,*h,*h,*h,*h,*h,*h,*h,*h]
 	_, err := s.LoadPlainFile([]byte(data))
 	assert.NotNil(t, err)
 	assert.Equal(t, "Error unmarshaling input YAML: Document contains excessive aliasing.", err.Error())
+}
+
+func TestBadMergeKey(t *testing.T) {
+	data := `
+foo:
+  <<: foo
+`
+	s := new(Store)
+	_, err := s.LoadPlainFile([]byte(data))
+	assert.NotNil(t, err)
+	assert.Equal(t, "yaml: line 3: map merge requires map or sequence of maps as the value", err.Error())
+
+	data = `
+foo:
+  <<: [foo]
+`
+	_, err = s.LoadPlainFile([]byte(data))
+	assert.NotNil(t, err)
+	assert.Equal(t, "yaml: line 3: map merge requires map or sequence of maps as the value", err.Error())
+
+	data = `
+foo: bar
+---
+foo:
+  <<: foo
+`
+	_, err = s.LoadPlainFile([]byte(data))
+	assert.NotNil(t, err)
+	assert.Equal(t, "Error unmarshaling input YAML: map merge requires map or sequence of maps as the value, got string", err.Error())
+
+	data = `
+foo: bar
+---
+foo:
+  <<: [1.0]
+`
+	_, err = s.LoadPlainFile([]byte(data))
+	assert.NotNil(t, err)
+	assert.Equal(t, "Error unmarshaling input YAML: map merge requires map or sequence of maps as the value, got float64 in sequence", err.Error())
+
+	data = `
+foo: bar
+---
+foo:
+  <<: [1.0]
+  <<: foo
+`
+	_, err = s.LoadPlainFile([]byte(data))
+	assert.NotNil(t, err)
+	assert.Equal(t, "Error unmarshaling input YAML: merge mapping key already defined", err.Error())
+}
+
+func TestMergeKey(t *testing.T) {
+	data := `
+foo: &foo
+  # start
+  x: 1  # foo
+  # before
+  <<: {x: 2, y: 3}
+  # after
+  z: 4  # bar
+bar: &bar
+  # start
+  x: 1
+  # before
+  <<: [{x: 2, y: 3}, {x: 4, y: 5, z: 6, a: 7}]
+  # after
+  z: 4
+baz:
+  <<: [*foo, *bar]
+`
+	s := new(Store)
+	branches, err := s.LoadPlainFile([]byte(data))
+	assert.Nil(t, err)
+	assert.Equal(t, len(branches), 1)
+	assert.Equal(t, branches[0], sops.TreeBranch{
+		sops.TreeItem{
+			Key: "foo",
+			Value: sops.TreeBranch{
+				sops.TreeItem{
+					Key:   sops.Comment{Value: " start"},
+					Value: nil,
+				},
+				sops.TreeItem{
+					Key:   sops.Comment{Value: " foo", Inline: true},
+					Value: nil,
+				},
+				sops.TreeItem{Key: "x", Value: 1},
+				sops.TreeItem{
+					Key:   sops.Comment{Value: " before"},
+					Value: nil,
+				},
+				sops.TreeItem{Key: "y", Value: 3},
+				sops.TreeItem{
+					Key:   sops.Comment{Value: " after"},
+					Value: nil,
+				},
+				sops.TreeItem{
+					Key:   sops.Comment{Value: " bar", Inline: true},
+					Value: nil,
+				},
+				sops.TreeItem{Key: "z", Value: 4},
+			},
+		},
+		sops.TreeItem{
+			Key: "bar",
+			Value: sops.TreeBranch{
+				sops.TreeItem{
+					Key:   sops.Comment{Value: " start"},
+					Value: nil,
+				},
+				sops.TreeItem{Key: "x", Value: 1},
+				sops.TreeItem{
+					Key:   sops.Comment{Value: " before"},
+					Value: nil,
+				},
+				sops.TreeItem{Key: "y", Value: 3},
+				sops.TreeItem{Key: "a", Value: 7},
+				sops.TreeItem{
+					Key:   sops.Comment{Value: " after"},
+					Value: nil,
+				},
+				sops.TreeItem{Key: "z", Value: 4},
+			},
+		},
+		sops.TreeItem{
+			Key: "baz",
+			Value: sops.TreeBranch{
+				sops.TreeItem{
+					Key:   sops.Comment{Value: " start"},
+					Value: nil,
+				},
+				sops.TreeItem{
+					Key:   sops.Comment{Value: " foo", Inline: true},
+					Value: nil,
+				},
+				sops.TreeItem{Key: "x", Value: 1},
+				sops.TreeItem{
+					Key:   sops.Comment{Value: " before"},
+					Value: nil,
+				},
+				sops.TreeItem{Key: "y", Value: 3},
+				sops.TreeItem{
+					Key:   sops.Comment{Value: " after"},
+					Value: nil,
+				},
+				sops.TreeItem{
+					Key:   sops.Comment{Value: " bar", Inline: true},
+					Value: nil,
+				},
+				sops.TreeItem{Key: "z", Value: 4},
+				sops.TreeItem{
+					Key:   sops.Comment{Value: " start"},
+					Value: nil,
+				},
+				sops.TreeItem{
+					Key:   sops.Comment{Value: " before"},
+					Value: nil,
+				},
+				sops.TreeItem{Key: "a", Value: 7},
+				sops.TreeItem{
+					Key:   sops.Comment{Value: " after"},
+					Value: nil,
+				},
+			},
+		},
+	})
 }
