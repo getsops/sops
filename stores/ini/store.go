@@ -211,11 +211,24 @@ func (store *Store) EmitEncryptedFile(in sops.Tree) ([]byte, error) {
 
 // EmitPlainFile returns the plaintext INI file bytes corresponding to a sops.TreeBranches object
 func (store *Store) EmitPlainFile(in sops.TreeBranches) ([]byte, error) {
+	// An extracted section only has keys. Write them without a section name.
+	if len(in) == 1 && !hasSection(in[0]) {
+		in = sops.TreeBranches{{{Key: ini.DefaultSection, Value: in[0]}}}
+	}
 	out, err := store.iniFromTreeBranches(in)
 	if err != nil {
 		return nil, fmt.Errorf("Error marshaling to INI: %s", err)
 	}
 	return out, nil
+}
+
+func hasSection(branch sops.TreeBranch) bool {
+	for _, item := range branch {
+		if _, ok := item.Value.(sops.TreeBranch); ok {
+			return true
+		}
+	}
+	return false
 }
 
 func (store Store) encodeValue(v interface{}) ([]byte, error) {
