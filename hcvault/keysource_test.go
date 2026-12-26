@@ -105,8 +105,9 @@ func TestNewMasterKeysFromURIs(t *testing.T) {
 	t.Run("multiple URIs", func(t *testing.T) {
 		uris := []string{
 			"https://vault.example.com:8200/v1/transit/keys/keyName",
-			"", // Empty should be skipped
-			"https://vault.me.com/v1/super42/bestmarket/keys/slig",
+			"",  // Empty should be skipped
+			" ", // Same if there are only spaces
+			" https://vault.me.com/v1/super42/bestmarket/keys/slig",
 		}
 		keys, err := NewMasterKeysFromURIs(strings.Join(uris, ","))
 		assert.NoError(t, err)

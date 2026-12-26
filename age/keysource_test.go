@@ -126,6 +126,15 @@ func TestMasterKeysFromRecipients(t *testing.T) {
 		assert.Equal(t, got[2].Recipient, mockSshRecipient)
 	})
 
+	t.Run("empty items", func(t *testing.T) {
+		got, err := MasterKeysFromRecipients(mockRecipient + ", ," + otherRecipient + ",")
+		assert.NoError(t, err)
+
+		assert.Len(t, got, 2)
+		assert.Equal(t, got[0].Recipient, mockRecipient)
+		assert.Equal(t, got[1].Recipient, otherRecipient)
+	})
+
 	t.Run("empty", func(t *testing.T) {
 		got, err := MasterKeysFromRecipients("")
 		assert.NoError(t, err)
