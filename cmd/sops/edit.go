@@ -32,6 +32,11 @@ type editOpts struct {
 	DecryptionOrder           []string
 	ShowMasterKeys            bool
 	AcceptUnencryptedComments bool
+	// loadedFile, if non-nil, receives the encrypted file contents as they
+	// were after the file was loaded and before the editor was started.
+	// The caller can compare them with the file again immediately before
+	// writing the edited result.
+	loadedFile *[]byte
 }
 
 type editExampleOpts struct {
@@ -98,7 +103,70 @@ func edit(opts editOpts) ([]byte, error) {
 		return nil, err
 	}
 
-	return editTree(opts, tree, dataKey)
+	// Remember the encrypted bytes on disk before the editor starts, so a
+	// change made while the editor is open can be detected before writing.
+	original, err := os.ReadFile(opts.InputPath)
+	if err != nil {
+		return nil, common.NewExitError(fmt.Sprintf("Could not read input file: %s", err), codes.CouldNotReadInputFile)
+	}
+	if opts.loadedFile != nil {
+		*opts.loadedFile = original
+	}
+
+	edited, err := editTree(opts, tree, dataKey)
+	if err != nil {
+		return nil, err
+	}
+	if err := rejectChangedFile(opts.InputPath, original, edited); err != nil {
+		return nil, err
+	}
+	return edited, nil
+}
+
+// rejectChangedFile compares the file at path with the bytes read when editing
+// started. If they differ, or the file can no longer be read, the edited result
+// is saved beside the file and an error is returned so the caller does not
+// overwrite the change.
+func rejectChangedFile(path string, original, edited []byte) error {
+	current, err := os.ReadFile(path)
+	if err == nil && bytes.Equal(current, original) {
+		return nil
+	}
+
+	saved, saveErr := preserveEditedResult(path, edited)
+	reason := "changed while it was being edited"
+	if err != nil {
+		reason = fmt.Sprintf("could not be re-read after editing (%s)", err)
+	}
+	if saveErr != nil {
+		return common.NewExitError(fmt.Sprintf("%s %s, and the edited result could not be saved: %s. The file was not overwritten.", path, reason, saveErr), codes.CouldNotWriteOutputFile)
+	}
+	return common.NewExitError(fmt.Sprintf("%s %s. It was left unchanged, and the edited result was saved to %s.", path, reason, saved), codes.CouldNotWriteOutputFile)
+}
+
+// preserveEditedResult writes content to a new file in the same directory as
+// path and returns that file's name.
+func preserveEditedResult(path string, content []byte) (string, error) {
+	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".sops-edit-*"+filepath.Ext(path))
+	if err != nil {
+		return "", err
+	}
+	name := f.Name()
+	if err := f.Chmod(0600); err != nil {
+		f.Close()
+		os.Remove(name)
+		return "", err
+	}
+	if _, err := f.Write(content); err != nil {
+		f.Close()
+		os.Remove(name)
+		return "", err
+	}
+	if err := f.Close(); err != nil {
+		os.Remove(name)
+		return "", err
+	}
+	return name, nil
 }
 
 type cancelError struct{}

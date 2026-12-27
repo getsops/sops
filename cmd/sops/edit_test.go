@@ -124,3 +124,83 @@ func TestEditShowMasterKeysAddsKey(t *testing.T) {
 		assert.Equal(t, "secret: value\n", decryptTestFile(t, path))
 	}
 }
+
+func TestEditDoesNotOverwriteConcurrentChange(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the test editor is a shell script")
+	}
+	for _, showMasterKeys := range []bool{false, true} {
+		name := "plain"
+		if showMasterKeys {
+			name = "show-master-keys"
+		}
+		t.Run(name, func(t *testing.T) {
+			isolateAgeEnvironment(t)
+			key := newTestAgeKey(t)
+			path := encryptTestFile(t, "secret: old\n", []sops.KeyGroup{{key}})
+			before, err := os.ReadFile(path)
+			require.NoError(t, err)
+
+			// While the editor is open, replace the encrypted file with a
+			// different encryption of the same plaintext, as sops rotate or a
+			// second writer would.
+			concurrent := encryptTestFile(t, "secret: old\n", []sops.KeyGroup{{key}})
+			concurrentBytes, err := os.ReadFile(concurrent)
+			require.NoError(t, err)
+			require.NotEqual(t, before, concurrentBytes)
+
+			editor := filepath.Join(t.TempDir(), "editor.sh")
+			script := "#!/bin/sh\ncp '" + concurrent + "' '" + path + "'\nsed 's/secret: old/secret: new/' \"$1\" > \"$1.tmp\" && mv \"$1.tmp\" \"$1\"\n"
+			require.NoError(t, os.WriteFile(editor, []byte(script), 0700))
+			t.Setenv("SOPS_EDITOR", editor)
+
+			store := testYAMLStore()
+			_, err = edit(editOpts{
+				Cipher:         aes.NewCipher(),
+				InputStore:     store,
+				OutputStore:    store,
+				InputPath:      path,
+				KeyServices:    testKeyServices(),
+				ShowMasterKeys: showMasterKeys,
+			})
+			require.Error(t, err)
+			assert.ErrorContains(t, err, "changed while it was being edited")
+			assert.ErrorContains(t, err, "left unchanged")
+
+			after, err := os.ReadFile(path)
+			require.NoError(t, err)
+			assert.Equal(t, concurrentBytes, after, "the concurrent change must be kept")
+
+			matches, err := filepath.Glob(filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+".sops-edit-*"))
+			require.NoError(t, err)
+			require.Len(t, matches, 1, "the edited result should be saved beside the file")
+			assert.Equal(t, "secret: new\n", decryptTestFile(t, matches[0]))
+		})
+	}
+}
+
+func TestRejectChangedFileBeforeWrite(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "secret.yaml")
+	original := []byte("original ciphertext")
+	require.NoError(t, os.WriteFile(path, original, 0600))
+
+	require.NoError(t, rejectChangedFile(path, original, []byte("edited ciphertext")))
+
+	changed := []byte("changed ciphertext")
+	require.NoError(t, os.WriteFile(path, changed, 0600))
+	err := rejectChangedFile(path, original, []byte("edited ciphertext"))
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "changed while it was being edited")
+
+	after, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, changed, after)
+
+	matches, err := filepath.Glob(filepath.Join(dir, ".secret.yaml.sops-edit-*"))
+	require.NoError(t, err)
+	require.Len(t, matches, 1)
+	saved, err := os.ReadFile(matches[0])
+	require.NoError(t, err)
+	assert.Equal(t, []byte("edited ciphertext"), saved)
+}
