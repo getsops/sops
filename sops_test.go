@@ -621,6 +621,29 @@ func TestUnencryptedCommentRegex(t *testing.T) {
 	}
 }
 
+func TestEncryptInvalidRegex(t *testing.T) {
+	for name, metadata := range map[string]Metadata{
+		"unencrypted_regex":         {UnencryptedRegex: "^(foo"},
+		"encrypted_regex":           {EncryptedRegex: "^(foo"},
+		"unencrypted_comment_regex": {UnencryptedCommentRegex: "^(foo"},
+		"encrypted_comment_regex":   {EncryptedCommentRegex: "^(foo"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			branches := TreeBranches{
+				TreeBranch{
+					TreeItem{
+						Key:   "foo",
+						Value: "bar",
+					},
+				},
+			}
+			tree := Tree{Branches: branches, Metadata: metadata}
+			_, err := tree.Encrypt(bytes.Repeat([]byte("f"), 32), encPrefixCipher{})
+			assert.ErrorContains(t, err, "Invalid "+name+": error parsing regexp")
+		})
+	}
+}
+
 func TestUnencryptedCommentRegexFail(t *testing.T) {
 	branches := TreeBranches{
 		TreeBranch{
@@ -1699,6 +1722,35 @@ func TestEmitAsMap(t *testing.T) {
 
 	assert.NoError(t, err)
 	assert.Equal(t, expected, data)
+}
+
+func TestEmitAsMapWithLists(t *testing.T) {
+	branches := TreeBranches{TreeBranch{
+		TreeItem{Key: "users", Value: []interface{}{
+			Comment{Value: "comment"},
+			TreeBranch{
+				TreeItem{Key: Comment{Value: "comment"}, Value: nil},
+				TreeItem{Key: "name", Value: "foo"},
+				TreeItem{Key: "roles", Value: []interface{}{TreeBranch{TreeItem{Key: "id", Value: 1}}}},
+			},
+			[]interface{}{"bar", TreeBranch{TreeItem{Key: "baz", Value: true}}},
+		}},
+		TreeItem{Key: "empty", Value: []interface{}{}},
+	}}
+
+	data, err := EmitAsMap(branches)
+
+	assert.NoError(t, err)
+	assert.Equal(t, map[string]interface{}{
+		"users": []interface{}{
+			map[string]interface{}{
+				"name":  "foo",
+				"roles": []interface{}{map[string]interface{}{"id": 1}},
+			},
+			[]interface{}{"bar", map[string]interface{}{"baz": true}},
+		},
+		"empty": []interface{}{},
+	}, data)
 }
 
 func TestSortKeyGroupIndices(t *testing.T) {

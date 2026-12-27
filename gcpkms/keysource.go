@@ -103,6 +103,9 @@ func MasterKeysFromResourceIDString(resourceID string) []*MasterKey {
 		return keys
 	}
 	for _, s := range strings.Split(resourceID, ",") {
+		if strings.TrimSpace(s) == "" {
+			continue
+		}
 		keys = append(keys, NewMasterKeyFromResourceID(s))
 	}
 	return keys

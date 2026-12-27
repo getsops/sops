@@ -2,7 +2,11 @@ package aes
 
 import (
 	"bytes"
+	cryptoaes "crypto/aes"
+	cryptocipher "crypto/cipher"
 	"crypto/rand"
+	"encoding/base64"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -211,4 +215,63 @@ func TestTimestamps(t *testing.T) {
 	if !reflect.DeepEqual(tree.Branches[0], expected) {
 		t.Errorf("Trees don't match: \ngot\t\t\t%+v,\nexpected\t\t%+v", tree.Branches[0], expected)
 	}
+}
+
+func TestReencryptNonDefaultNonceSize(t *testing.T) {
+	key := []byte(strings.Repeat("k", 32))
+	plaintext := "secret-value"
+	aad := "foo:"
+
+	for _, ivLen := range []int{12, 16} {
+		t.Run(fmt.Sprintf("iv-%d", ivLen), func(t *testing.T) {
+			block, err := cryptoaes.NewCipher(key)
+			assert.NoError(t, err)
+			gcm, err := cryptocipher.NewGCMWithNonceSize(block, ivLen)
+			assert.NoError(t, err)
+
+			iv := bytes.Repeat([]byte{byte(ivLen)}, ivLen)
+			sealed := gcm.Seal(nil, iv, []byte(plaintext), []byte(aad))
+			ct := fmt.Sprintf("ENC[AES256_GCM,data:%s,iv:%s,tag:%s,type:str]",
+				base64.StdEncoding.EncodeToString(sealed[:len(sealed)-cryptoaes.BlockSize]),
+				base64.StdEncoding.EncodeToString(iv),
+				base64.StdEncoding.EncodeToString(sealed[len(sealed)-cryptoaes.BlockSize:]))
+
+			c := NewCipher()
+			dec, err := c.Decrypt(ct, key, aad)
+			assert.NoError(t, err)
+			assert.Equal(t, plaintext, dec)
+
+			reenc, err := c.Encrypt(dec, key, aad)
+			assert.NoError(t, err)
+			assert.NotEqual(t, ct, reenc)
+
+			parsed, err := parse(reenc)
+			assert.NoError(t, err)
+			assert.Equal(t, nonceSize, len(parsed.iv))
+
+			dec2, err := NewCipher().Decrypt(reenc, key, aad)
+			assert.NoError(t, err)
+			assert.Equal(t, plaintext, dec2)
+		})
+	}
+}
+
+func TestDecryptParseErrorDoesNotStash(t *testing.T) {
+	key := []byte(strings.Repeat("f", 32))
+
+	block, err := cryptoaes.NewCipher(key)
+	assert.NoError(t, err)
+	gcm, err := cryptocipher.NewGCMWithNonceSize(block, nonceSize)
+	assert.NoError(t, err)
+	iv := bytes.Repeat([]byte{0x42}, nonceSize)
+	sealed := gcm.Seal(nil, iv, []byte("not-an-int"), []byte("n:"))
+	badIntCT := fmt.Sprintf("ENC[AES256_GCM,data:%s,iv:%s,tag:%s,type:int]",
+		base64.StdEncoding.EncodeToString(sealed[:len(sealed)-cryptoaes.BlockSize]),
+		base64.StdEncoding.EncodeToString(iv),
+		base64.StdEncoding.EncodeToString(sealed[len(sealed)-cryptoaes.BlockSize:]))
+
+	c := NewCipher()
+	_, err = c.Decrypt(badIntCT, key, "n:")
+	assert.Error(t, err)
+	assert.Empty(t, c.stash)
 }
