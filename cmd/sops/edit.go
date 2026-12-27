@@ -33,7 +33,7 @@ type editOpts struct {
 	ShowMasterKeys            bool
 	AcceptUnencryptedComments bool
 	// loadedFile, if non-nil, receives the encrypted file contents as they
-	// were after the file was loaded and before the editor was started.
+	// were after the file was loaded and before it was decrypted.
 	// The caller can compare them with the file again immediately before
 	// writing the edited result.
 	loadedFile *[]byte
@@ -90,6 +90,17 @@ func edit(opts editOpts) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Remember the encrypted bytes on disk after the file is loaded and
+	// before it is decrypted, so a change made while sops waits for a key,
+	// or while the editor is open, can be detected before writing.
+	original, err := os.ReadFile(opts.InputPath)
+	if err != nil {
+		return nil, common.NewExitError(fmt.Sprintf("Could not read input file: %s", err), codes.CouldNotReadInputFile)
+	}
+	if opts.loadedFile != nil {
+		*opts.loadedFile = original
+	}
+
 	// Decrypt the file
 	dataKey, err := common.DecryptTree(common.DecryptTreeOpts{
 		Cipher:                    opts.Cipher,
@@ -101,16 +112,6 @@ func edit(opts editOpts) ([]byte, error) {
 	})
 	if err != nil {
 		return nil, err
-	}
-
-	// Remember the encrypted bytes on disk before the editor starts, so a
-	// change made while the editor is open can be detected before writing.
-	original, err := os.ReadFile(opts.InputPath)
-	if err != nil {
-		return nil, common.NewExitError(fmt.Sprintf("Could not read input file: %s", err), codes.CouldNotReadInputFile)
-	}
-	if opts.loadedFile != nil {
-		*opts.loadedFile = original
 	}
 
 	edited, err := editTree(opts, tree, dataKey)
