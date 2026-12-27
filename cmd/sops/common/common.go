@@ -2,6 +2,7 @@ package common
 
 import (
 	"crypto/subtle"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/fatih/color"
 	"github.com/getsops/sops/v3"
+	"github.com/getsops/sops/v3/audit"
 	"github.com/getsops/sops/v3/cmd/sops/codes"
 	. "github.com/getsops/sops/v3/cmd/sops/formats"
 	"github.com/getsops/sops/v3/config"
@@ -655,4 +657,66 @@ func WriteFileOrStdout(path string, content []byte, noClobber bool, outputMode s
 		return fmt.Errorf("error writing to file: %s", err)
 	}
 	return nil
+}
+
+type RotateTreeOpts struct {
+	RejectKMSEncryptionContextBug bool
+	Cipher                        sops.Cipher
+	IgnoreMAC                     bool
+	KeyServices                   []keyservice.KeyServiceClient
+	DecryptionOrder               []string
+	AcceptUnencryptedComments     bool
+	NewKeyGroups                  []sops.KeyGroup
+	NewShamirThreshold            int
+}
+
+func RotateEncryptedTree(tree *sops.Tree, opts RotateTreeOpts) (*sops.Tree, error) {
+	if opts.RejectKMSEncryptionContextBug {
+		encCtxBug, err := DetectKMSEncryptionContextBug(tree)
+		if err != nil {
+			return nil, err
+		}
+		if encCtxBug {
+			message := "Up until version 3.3.0 of sops there was a bug surrounding the " +
+				"use of encryption context with AWS KMS." +
+				" Use the rotate subcommand to fix this issue."
+			return nil, errors.New(message)
+		}
+	}
+
+	audit.SubmitEvent(audit.RotateEvent{
+		File: tree.FilePath,
+	})
+
+	_, err := DecryptTree(DecryptTreeOpts{
+		Cipher:                    opts.Cipher,
+		IgnoreMac:                 opts.IgnoreMAC,
+		Tree:                      tree,
+		KeyServices:               opts.KeyServices,
+		DecryptionOrder:           opts.DecryptionOrder,
+		AcceptUnencryptedComments: opts.AcceptUnencryptedComments,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	tree.Metadata.KeyGroups = opts.NewKeyGroups
+	tree.Metadata.ShamirThreshold = opts.NewShamirThreshold
+
+	// Create a new data key
+	dataKey, errs := tree.GenerateDataKeyWithKeyServices(opts.KeyServices)
+	if len(errs) > 0 {
+		err = fmt.Errorf("Could not generate data key: %s", errs)
+		return nil, err
+	}
+
+	// Reencrypt the file with the new key
+	err = EncryptTree(EncryptTreeOpts{
+		DataKey: dataKey, Tree: tree, Cipher: opts.Cipher,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return tree, nil
 }
