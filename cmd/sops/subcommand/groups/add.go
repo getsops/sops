@@ -12,15 +12,18 @@ import (
 
 // AddOpts are the options for adding a key group to a SOPS file
 type AddOpts struct {
-	InputPath       string
-	InputStore      sops.Store
-	OutputStore     sops.Store
-	Group           sops.KeyGroup
-	ShamirThreshold int
-	InPlace         bool
-	KeyServices     []keyservice.KeyServiceClient
-	DecryptionOrder []string
-	OutputMode      string
+	InputPath                 string
+	InputStore                sops.Store
+	OutputStore               sops.Store
+	Group                     sops.KeyGroup
+	ShamirThreshold           int
+	InPlace                   bool
+	KeyServices               []keyservice.KeyServiceClient
+	DecryptionOrder           []string
+	OutputMode                string
+	Rotate                    bool
+	Cipher                    sops.Cipher
+	AcceptUnencryptedComments bool
 }
 
 // Add adds a key group to a SOPS file
@@ -29,18 +32,36 @@ func Add(opts AddOpts) error {
 	if err != nil {
 		return err
 	}
-	dataKey, err := tree.Metadata.GetDataKeyWithKeyServices(opts.KeyServices, opts.DecryptionOrder)
-	if err != nil {
-		return common.NewExitError(err, codes.CouldNotRetrieveKey)
-	}
-	tree.Metadata.KeyGroups = append(tree.Metadata.KeyGroups, opts.Group)
-
+	newKeyGroups := append(tree.Metadata.KeyGroups, opts.Group)
+	newShamirThreshold := tree.Metadata.ShamirThreshold
 	if opts.ShamirThreshold != 0 {
-		tree.Metadata.ShamirThreshold = opts.ShamirThreshold
+		newShamirThreshold = opts.ShamirThreshold
 	}
-	errs := tree.Metadata.UpdateMasterKeysWithKeyServices(dataKey, opts.KeyServices)
-	if len(errs) > 0 {
-		return fmt.Errorf("error updating one or more master keys: %s", errs)
+	if opts.Rotate {
+		tree, err = common.RotateEncryptedTree(tree, common.RotateTreeOpts{
+			RejectKMSEncryptionContextBug: true,
+			Cipher:                        opts.Cipher,
+			IgnoreMAC:                     false,
+			KeyServices:                   opts.KeyServices,
+			DecryptionOrder:               opts.DecryptionOrder,
+			AcceptUnencryptedComments:     opts.AcceptUnencryptedComments,
+			NewKeyGroups:                  newKeyGroups,
+			NewShamirThreshold:            newShamirThreshold,
+		})
+		if err != nil {
+			return err
+		}
+	} else {
+		dataKey, err := tree.Metadata.GetDataKeyWithKeyServices(opts.KeyServices, opts.DecryptionOrder)
+		if err != nil {
+			return common.NewExitError(err, codes.CouldNotRetrieveKey)
+		}
+		tree.Metadata.KeyGroups = newKeyGroups
+		tree.Metadata.ShamirThreshold = newShamirThreshold
+		errs := tree.Metadata.UpdateMasterKeysWithKeyServices(dataKey, opts.KeyServices)
+		if len(errs) > 0 {
+			return fmt.Errorf("error updating one or more master keys: %s", errs)
+		}
 	}
 	output, err := opts.OutputStore.EmitEncryptedFile(*tree)
 	if err != nil {

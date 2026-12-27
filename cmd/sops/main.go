@@ -738,6 +738,10 @@ func main() {
 							Usage:  "comma separated list of decryption key types",
 							EnvVar: "SOPS_DECRYPTION_ORDER",
 						},
+						cli.BoolFlag{
+							Name:  "rotate",
+							Usage: "rotate the file encryption key after adding the group",
+						},
 						outputMode,
 					}, keyserviceFlags),
 					Action: func(c *cli.Context) error {
@@ -775,6 +779,8 @@ func main() {
 							KeyServices:     keyservices(c),
 							DecryptionOrder: order,
 							OutputMode:      c.String("output-mode"),
+							Rotate:          c.Bool("rotate"),
+							Cipher:          aes.NewCipher(),
 						})
 					},
 				},
@@ -798,6 +804,10 @@ func main() {
 							Name:   "decryption-order",
 							Usage:  "comma separated list of decryption key types",
 							EnvVar: "SOPS_DECRYPTION_ORDER",
+						},
+						cli.BoolFlag{
+							Name:  "rotate",
+							Usage: "rotate the file encryption key after removing the group",
 						},
 						outputMode,
 					}, keyserviceFlags),
@@ -839,6 +849,8 @@ func main() {
 							KeyServices:     keyservices(c),
 							DecryptionOrder: order,
 							OutputMode:      c.String("output-mode"),
+							Rotate:          c.Bool("rotate"),
+							Cipher:          aes.NewCipher(),
 						})
 					},
 				},
@@ -870,11 +882,19 @@ func main() {
 					Name:  "input-type",
 					Usage: "currently ini, json, yaml, dotenv and binary are supported. If not set, sops will use the file's extension to determine the type",
 				},
+				cli.StringFlag{
+					Name:  "rotate",
+					Usage: fmt.Sprintf("When to rotate the file encryption key. '%s' does not rotate it, '%s' rotates it after a key was added or removed or the Shamir threshold changed, and '%s' rotates it after a key was removed. Default is '%s'.", updatekeys.RotateNever, updatekeys.RotateKeyChange, updatekeys.RotateRemoval, updatekeys.RotateDefault),
+				},
 				outputMode,
 			}, keyserviceFlags),
 			Action: func(c *cli.Context) error {
 				warnGlobalFlagsShadowedBySubcommand(c)
 				err := checkFileFlags(false, c.String("output-mode"), false, true)
+				if err != nil {
+					return toExitError(err)
+				}
+				err = updatekeys.CheckRotateFlag(c.String("rotate"))
 				if err != nil {
 					return toExitError(err)
 				}
@@ -897,16 +917,19 @@ func main() {
 				failedCounter := 0
 				for _, path := range c.Args() {
 					err := updatekeys.UpdateKeys(updatekeys.Opts{
-						InputPath:                path,
-						ShamirThreshold:          c.Int("shamir-secret-sharing-threshold"),
-						KeyServices:              keyservices(c),
-						DecryptionOrder:          order,
-						Interactive:              !c.Bool("yes"),
-						EnsureConfigOrder:        c.Bool("ensure-config-order"),
-						UseConfigShamirThreshold: c.Bool("use-config-shamir-threshold"),
-						ConfigPath:               configPath,
-						InputType:                c.String("input-type"),
-						OutputMode:               c.String("output-mode"),
+						InputPath:                 path,
+						ShamirThreshold:           c.Int("shamir-secret-sharing-threshold"),
+						KeyServices:               keyservices(c),
+						DecryptionOrder:           order,
+						Interactive:               !c.Bool("yes"),
+						EnsureConfigOrder:         c.Bool("ensure-config-order"),
+						UseConfigShamirThreshold:  c.Bool("use-config-shamir-threshold"),
+						ConfigPath:                configPath,
+						InputType:                 c.String("input-type"),
+						OutputMode:                c.String("output-mode"),
+						Rotate:                    c.String("rotate"),
+						Cipher:                    aes.NewCipher(),
+						AcceptUnencryptedComments: false,
 					})
 
 					if c.NArg() == 1 {

@@ -119,11 +119,12 @@ func TestGroupsReportWhyDecryptionFailed(t *testing.T) {
 			KeyServices: testKeyServices(),
 		}),
 		"delete": groups.Delete(groups.DeleteOpts{
-			InputPath:   path,
-			InputStore:  store,
-			OutputStore: store,
-			Group:       1,
-			KeyServices: testKeyServices(),
+			InputPath:       path,
+			InputStore:      store,
+			OutputStore:     store,
+			Group:           1,
+			ShamirThreshold: 1,
+			KeyServices:     testKeyServices(),
 		}),
 	} {
 		t.Run(name, func(t *testing.T) {

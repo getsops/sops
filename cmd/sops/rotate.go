@@ -37,7 +37,7 @@ func rotate(opts rotateOpts) ([]byte, error) {
 		return nil, err
 	}
 
-	keyGroups := tree.Metadata.KeyGroups
+	keyGroups := slices.Clone(tree.Metadata.KeyGroups)
 	// Add new master keys
 	for _, key := range opts.AddMasterKeys {
 		keyGroups[0] = append(keyGroups[0], key)
@@ -45,7 +45,7 @@ func rotate(opts rotateOpts) ([]byte, error) {
 	// Remove master keys
 	for _, rmKey := range opts.RemoveMasterKeys {
 		for i := range keyGroups {
-			keyGroups[i] = slices.DeleteFunc(keyGroups[i], func(groupKey keys.MasterKey) bool {
+			keyGroups[i] = slices.DeleteFunc(slices.Clone(keyGroups[i]), func(groupKey keys.MasterKey) bool {
 				return rmKey.ToString() == groupKey.ToString()
 			})
 		}
