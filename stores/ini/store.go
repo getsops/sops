@@ -2,6 +2,7 @@ package ini //import "github.com/getsops/sops/v3/stores/ini"
 
 import (
 	"bytes"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"strings"
@@ -34,6 +35,10 @@ func (store Store) encodeTree(branches sops.TreeBranches) ([]byte, error) {
 		PreserveEmptyShadowValues:  true,
 	})
 	iniFile.DeleteSection(ini.DefaultSection)
+	// go-ini reads a backslash at the end of a line as a line continuation, but
+	// does not quote such values when writing. It does quote values with a '#',
+	// so add one to them, and remove it from the output again.
+	quoteMarker := "#" + rand.Text()
 	for _, branch := range branches {
 		for _, item := range branch {
 			if _, ok := item.Key.(sops.Comment); ok {
@@ -72,7 +77,11 @@ func (store Store) encodeTree(branches sops.TreeBranches) ([]byte, error) {
 					if !ok {
 						return nil, fmt.Errorf("cannot use non-string keys in INI files; offending key %q", keyVal.Key)
 					}
-					lastItem, err = section.NewKey(key, stores.ValToString(keyVal.Value))
+					value := stores.ValToString(keyVal.Value)
+					if strings.HasSuffix(value, `\`) {
+						value += quoteMarker
+					}
+					lastItem, err = section.NewKey(key, value)
 					if err != nil {
 						return nil, fmt.Errorf("Error encoding key: %s", err)
 					}
@@ -83,7 +92,7 @@ func (store Store) encodeTree(branches sops.TreeBranches) ([]byte, error) {
 	}
 	var buffer bytes.Buffer
 	iniFile.WriteTo(&buffer)
-	return buffer.Bytes(), nil
+	return bytes.ReplaceAll(buffer.Bytes(), []byte(quoteMarker), nil), nil
 }
 
 // iniComment prepares a comment for the INI library. When writing, the
