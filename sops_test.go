@@ -2,16 +2,20 @@ package sops
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/getsops/sops/v3/age"
 	"github.com/getsops/sops/v3/hcvault"
+	"github.com/getsops/sops/v3/keyservice"
 	"github.com/getsops/sops/v3/pgp"
+	"google.golang.org/grpc"
 )
 
 type reverseCipher struct{}
@@ -617,6 +621,29 @@ func TestUnencryptedCommentRegex(t *testing.T) {
 	}
 }
 
+func TestEncryptInvalidRegex(t *testing.T) {
+	for name, metadata := range map[string]Metadata{
+		"unencrypted_regex":         {UnencryptedRegex: "^(foo"},
+		"encrypted_regex":           {EncryptedRegex: "^(foo"},
+		"unencrypted_comment_regex": {UnencryptedCommentRegex: "^(foo"},
+		"encrypted_comment_regex":   {EncryptedCommentRegex: "^(foo"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			branches := TreeBranches{
+				TreeBranch{
+					TreeItem{
+						Key:   "foo",
+						Value: "bar",
+					},
+				},
+			}
+			tree := Tree{Branches: branches, Metadata: metadata}
+			_, err := tree.Encrypt(bytes.Repeat([]byte("f"), 32), encPrefixCipher{})
+			assert.ErrorContains(t, err, "Invalid "+name+": error parsing regexp")
+		})
+	}
+}
+
 func TestUnencryptedCommentRegexFail(t *testing.T) {
 	branches := TreeBranches{
 		TreeBranch{
@@ -892,6 +919,43 @@ func TestTruncateTree(t *testing.T) {
 	assert.Equal(t, expected, result)
 }
 
+func TestArrayPathsSkipComments(t *testing.T) {
+	values := func() []interface{} {
+		return []interface{}{
+			Comment{Value: " a"}, Comment{Value: " b"}, "one",
+			Comment{Value: " c", Inline: true}, []interface{}{"two"}, Comment{Value: " d"},
+		}
+	}
+	branch := func() TreeBranch { return TreeBranch{{Key: "foo", Value: values()}} }
+	with := func(v []interface{}) TreeBranch { return TreeBranch{{Key: "foo", Value: v}} }
+
+	result, err := branch().Truncate([]interface{}{"foo", 1, 0})
+	assert.NoError(t, err)
+	assert.Equal(t, "two", result)
+	_, err = branch().Truncate([]interface{}{"foo", 2})
+	assert.ErrorContains(t, err, "accesses out of bounds")
+
+	expected := values()
+	expected[2] = "uno"
+	set, changed := branch().Set([]interface{}{"foo", 0}, "uno")
+	assert.True(t, changed)
+	assert.Equal(t, with(expected), set)
+	set, changed = branch().Set([]interface{}{"foo", 2}, "tres")
+	assert.True(t, changed)
+	assert.Equal(t, with(append(values(), "tres")), set)
+
+	unset, err := branch().Unset([]interface{}{"foo", 0})
+	assert.NoError(t, err)
+	assert.Equal(t, with(append(values()[:2], values()[3:]...)), unset)
+	expected = values()
+	expected[4] = []interface{}{}
+	unset, err = branch().Unset([]interface{}{"foo", 1, 0})
+	assert.NoError(t, err)
+	assert.Equal(t, with(expected), unset)
+	_, err = branch().Unset([]interface{}{"foo", 2})
+	assert.ErrorContains(t, err, "Index 2 out of bounds")
+}
+
 func TestTruncateTreeNotFound(t *testing.T) {
 	tree := TreeBranch{
 		TreeItem{
@@ -914,6 +978,32 @@ func TestTruncateTreeNotArray(t *testing.T) {
 	result, err := tree.Truncate([]interface{}{"foo", 99})
 	assert.ErrorContains(t, err, "99")
 	assert.Nil(t, result, "Truncate result was not nil upon %s", err)
+}
+
+func TestTruncateTreeNotMap(t *testing.T) {
+	tree := TreeBranch{
+		{Key: "string", Value: "value"},
+		{Key: "null", Value: nil},
+		{Key: "list", Value: []interface{}{"one"}},
+	}
+	for _, key := range []string{"string", "null", "list"} {
+		t.Run(key, func(t *testing.T) {
+			result, err := tree.Truncate([]interface{}{key, "bar"})
+			assert.ErrorContains(t, err, "component ['bar'] is string, but tree part is not a map")
+			assert.Nil(t, result)
+		})
+	}
+}
+
+func TestTruncateTreeMapWithIntegerComponent(t *testing.T) {
+	tree := TreeBranch{
+		{Key: "foo", Value: TreeBranch{{Key: "bar", Value: "baz"}}},
+	}
+	for _, path := range [][]interface{}{{0}, {"foo", 0}} {
+		result, err := tree.Truncate(path)
+		assert.ErrorContains(t, err, "component [0] is integer, but tree part is not a slice")
+		assert.Nil(t, result)
+	}
 }
 
 func TestTruncateTreeArrayOutOfBounds(t *testing.T) {
@@ -1195,6 +1285,78 @@ func TestSetArrayNonLeaf(t *testing.T) {
 	}, set)
 }
 
+func TestSetChecked(t *testing.T) {
+	newBranch := func() TreeBranch {
+		return TreeBranch{
+			TreeItem{Key: "scalar", Value: "a"},
+			TreeItem{Key: "null", Value: nil},
+			TreeItem{Key: "empty", Value: []interface{}{}},
+			TreeItem{Key: "map", Value: TreeBranch{
+				TreeItem{Key: "x", Value: 1},
+				TreeItem{Key: 5, Value: "integer key"},
+			}},
+			TreeItem{Key: "list", Value: []interface{}{
+				Comment{Value: "comment"},
+				"one",
+				TreeBranch{TreeItem{Key: "k", Value: "v"}},
+			}},
+		}
+	}
+	for _, path := range [][]interface{}{
+		{"scalar"},
+		{"scalar", "new"},
+		{"scalar", 0},
+		{"null", "new"},
+		{"new"},
+		{"new", 0, "new"},
+		{"empty", 0},
+		{"map", "x"},
+		{"map", 5},
+		{"map", "new", 0},
+		{"list", 0},
+		{"list", 1, "k"},
+		{"list", 7, "new"},
+	} {
+		set, changed, err := newBranch().SetChecked(path, "value")
+		assert.NoError(t, err, "path %v", path)
+		assert.True(t, changed, "path %v", path)
+		// Set must give the same result
+		legacySet, legacyChanged := newBranch().Set(path, "value")
+		assert.Equal(t, set, legacySet, "path %v", path)
+		assert.True(t, legacyChanged, "path %v", path)
+	}
+	for _, test := range []struct {
+		path     []interface{}
+		expected string
+	}{
+		{nil, "must not be empty"},
+		{[]interface{}{0}, "expected a string key, got 0"},
+		{[]interface{}{"map", 0}, "expected a string key, got 0"},
+		{[]interface{}{"list", 1, 3}, "expected a string key, got 3"},
+		{[]interface{}{"list", "foo"}, `expected an integer index, got "foo"`},
+		{[]interface{}{"list", "foo", "bar"}, `expected an integer index, got "foo"`},
+		{[]interface{}{"empty", "foo"}, `expected an integer index, got "foo"`},
+	} {
+		branch := newBranch()
+		set, changed, err := branch.SetChecked(test.path, "value")
+		assert.ErrorContains(t, err, test.expected, "path %v", test.path)
+		assert.Nil(t, set, "path %v", test.path)
+		assert.False(t, changed, "path %v", test.path)
+		assert.Equal(t, newBranch(), branch, "path %v", test.path)
+		// Set ignores the error
+		set, changed = branch.Set(test.path, "value")
+		assert.Equal(t, newBranch(), set, "path %v", test.path)
+		assert.False(t, changed, "path %v", test.path)
+	}
+}
+
+func TestUnsetEmptyPath(t *testing.T) {
+	branch := TreeBranch{TreeItem{Key: "foo", Value: "bar"}}
+	unset, err := branch.Unset(nil)
+	assert.ErrorContains(t, err, "must not be empty")
+	assert.Nil(t, unset)
+}
+
 func TestUnsetKeyRootLeaf(t *testing.T) {
 	branch := TreeBranch{
 		TreeItem{
@@ -1450,6 +1612,19 @@ func TestUnsetKeyNotFound(t *testing.T) {
 	assert.Nil(t, unset, "Unset result was not nil upon %s", err)
 }
 
+func TestUnsetStringKeyInArray(t *testing.T) {
+	branch := TreeBranch{
+		TreeItem{
+			Key:   "foo",
+			Value: []interface{}{"a", "b"},
+		},
+	}
+	unset, err := branch.Unset([]interface{}{"foo", "bar"})
+	assert.ErrorContains(t, err, "expected an integer index")
+	assert.ErrorContains(t, err, "bar")
+	assert.Nil(t, unset, "Unset result was not nil upon %s", err)
+}
+
 func TestUnsetKeyInArrayNotFound(t *testing.T) {
 	branch := TreeBranch{
 		TreeItem{
@@ -1549,6 +1724,35 @@ func TestEmitAsMap(t *testing.T) {
 	assert.Equal(t, expected, data)
 }
 
+func TestEmitAsMapWithLists(t *testing.T) {
+	branches := TreeBranches{TreeBranch{
+		TreeItem{Key: "users", Value: []interface{}{
+			Comment{Value: "comment"},
+			TreeBranch{
+				TreeItem{Key: Comment{Value: "comment"}, Value: nil},
+				TreeItem{Key: "name", Value: "foo"},
+				TreeItem{Key: "roles", Value: []interface{}{TreeBranch{TreeItem{Key: "id", Value: 1}}}},
+			},
+			[]interface{}{"bar", TreeBranch{TreeItem{Key: "baz", Value: true}}},
+		}},
+		TreeItem{Key: "empty", Value: []interface{}{}},
+	}}
+
+	data, err := EmitAsMap(branches)
+
+	assert.NoError(t, err)
+	assert.Equal(t, map[string]interface{}{
+		"users": []interface{}{
+			map[string]interface{}{
+				"name":  "foo",
+				"roles": []interface{}{map[string]interface{}{"id": 1}},
+			},
+			[]interface{}{"bar", map[string]interface{}{"baz": true}},
+		},
+		"empty": []interface{}{},
+	}, data)
+}
+
 func TestSortKeyGroupIndices(t *testing.T) {
 	t.Run("default order", func(t *testing.T) {
 		group := KeyGroup{&hcvault.MasterKey{}, &age.MasterKey{}, &pgp.MasterKey{}}
@@ -1604,5 +1808,64 @@ func TestSortKeyGroupIndices(t *testing.T) {
 		expected := []int{2, 1, 0}
 		indices := sortKeyGroupIndices(group, []string{"dummy1", "age", "dummy2", "pgp", "dummy3"})
 		assert.Equal(t, expected, indices)
+	})
+}
+
+type contextRecordingKeyServiceClient struct {
+	encryptCtx context.Context
+	decryptCtx context.Context
+}
+
+func (c *contextRecordingKeyServiceClient) Encrypt(ctx context.Context, _ *keyservice.EncryptRequest, _ ...grpc.CallOption) (*keyservice.EncryptResponse, error) {
+	c.encryptCtx = ctx
+	return &keyservice.EncryptResponse{Ciphertext: []byte("encrypted")}, nil
+}
+
+func (c *contextRecordingKeyServiceClient) Decrypt(ctx context.Context, _ *keyservice.DecryptRequest, _ ...grpc.CallOption) (*keyservice.DecryptResponse, error) {
+	c.decryptCtx = ctx
+	return &keyservice.DecryptResponse{Plaintext: []byte("decrypted")}, nil
+}
+
+func TestKeyServicesContextPropagation(t *testing.T) {
+	type ctxKey struct{}
+	const ctxValue = "context-value"
+	ctx := context.WithValue(context.Background(), ctxKey{}, ctxValue)
+
+	newMetadata := func() Metadata {
+		return Metadata{
+			KeyGroups: []KeyGroup{{&age.MasterKey{Recipient: "age1lzd99uklcjnc0e7d860axevet2cz99ce9pq6tzuzd05l5nr28ams36nvun"}}},
+		}
+	}
+
+	t.Run("GetDataKeyWithKeyServicesContext", func(t *testing.T) {
+		client := &contextRecordingKeyServiceClient{}
+		metadata := newMetadata()
+
+		key, err := metadata.GetDataKeyWithKeyServicesContext(ctx, []keyservice.KeyServiceClient{client}, nil)
+
+		require.NoError(t, err)
+		assert.Equal(t, []byte("decrypted"), key)
+		assert.Equal(t, ctxValue, client.decryptCtx.Value(ctxKey{}))
+	})
+
+	t.Run("UpdateMasterKeysWithKeyServicesContext", func(t *testing.T) {
+		client := &contextRecordingKeyServiceClient{}
+		metadata := newMetadata()
+
+		errs := metadata.UpdateMasterKeysWithKeyServicesContext(ctx, []byte("data-key"), []keyservice.KeyServiceClient{client})
+
+		assert.Empty(t, errs)
+		assert.Equal(t, ctxValue, client.encryptCtx.Value(ctxKey{}))
+	})
+
+	t.Run("GenerateDataKeyWithKeyServicesContext", func(t *testing.T) {
+		client := &contextRecordingKeyServiceClient{}
+		tree := &Tree{Metadata: newMetadata()}
+
+		key, errs := tree.GenerateDataKeyWithKeyServicesContext(ctx, []keyservice.KeyServiceClient{client})
+
+		assert.Empty(t, errs)
+		assert.NotEmpty(t, key)
+		assert.Equal(t, ctxValue, client.encryptCtx.Value(ctxKey{}))
 	})
 }

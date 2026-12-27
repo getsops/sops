@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/getsops/sops/v3"
 	"github.com/getsops/sops/v3/audit"
@@ -12,15 +13,16 @@ import (
 )
 
 type rotateOpts struct {
-	Cipher           sops.Cipher
-	InputStore       sops.Store
-	OutputStore      sops.Store
-	InputPath        string
-	IgnoreMAC        bool
-	AddMasterKeys    []keys.MasterKey
-	RemoveMasterKeys []keys.MasterKey
-	KeyServices      []keyservice.KeyServiceClient
-	DecryptionOrder  []string
+	Cipher                    sops.Cipher
+	InputStore                sops.Store
+	OutputStore               sops.Store
+	InputPath                 string
+	IgnoreMAC                 bool
+	AddMasterKeys             []keys.MasterKey
+	RemoveMasterKeys          []keys.MasterKey
+	KeyServices               []keyservice.KeyServiceClient
+	DecryptionOrder           []string
+	AcceptUnencryptedComments bool
 }
 
 func rotate(opts rotateOpts) ([]byte, error) {
@@ -41,11 +43,12 @@ func rotate(opts rotateOpts) ([]byte, error) {
 	})
 
 	_, err = common.DecryptTree(common.DecryptTreeOpts{
-		Cipher:          opts.Cipher,
-		IgnoreMac:       opts.IgnoreMAC,
-		Tree:            tree,
-		KeyServices:     opts.KeyServices,
-		DecryptionOrder: opts.DecryptionOrder,
+		Cipher:                    opts.Cipher,
+		IgnoreMac:                 opts.IgnoreMAC,
+		Tree:                      tree,
+		KeyServices:               opts.KeyServices,
+		DecryptionOrder:           opts.DecryptionOrder,
+		AcceptUnencryptedComments: opts.AcceptUnencryptedComments,
 	})
 	if err != nil {
 		return nil, err
@@ -58,11 +61,9 @@ func rotate(opts rotateOpts) ([]byte, error) {
 	// Remove master keys
 	for _, rmKey := range opts.RemoveMasterKeys {
 		for i := range tree.Metadata.KeyGroups {
-			for j, groupKey := range tree.Metadata.KeyGroups[i] {
-				if rmKey.ToString() == groupKey.ToString() {
-					tree.Metadata.KeyGroups[i] = append(tree.Metadata.KeyGroups[i][:j], tree.Metadata.KeyGroups[i][j+1:]...)
-				}
-			}
+			tree.Metadata.KeyGroups[i] = slices.DeleteFunc(tree.Metadata.KeyGroups[i], func(groupKey keys.MasterKey) bool {
+				return rmKey.ToString() == groupKey.ToString()
+			})
 		}
 	}
 

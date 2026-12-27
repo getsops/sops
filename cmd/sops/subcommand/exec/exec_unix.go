@@ -64,15 +64,12 @@ func SwitchUser(username string) {
 	gid, _ := strconv.Atoi(user.Gid)
 
 	groupIds, err := user.GroupIds()
-	var intGroupIds []int
 	if err != nil {
 		log.Fatal(err)
-		intGroupIds = []int{gid}
-	} else {
-		intGroupIds = make([]int, len(groupIds))
-		for i, gid := range groupIds {
-			intGroupIds[i], _ = strconv.Atoi(gid)
-		}
+	}
+	intGroupIds := make([]int, len(groupIds))
+	for i, gid := range groupIds {
+		intGroupIds[i], _ = strconv.Atoi(gid)
 	}
 
 	err = syscall.Setgroups(intGroupIds)

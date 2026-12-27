@@ -357,6 +357,7 @@ func (store *Store) EmitEncryptedFile(in sops.Tree) ([]byte, error) {
 // EmitPlainFile returns the plaintext bytes of the json file corresponding to a
 // sops.TreeBranches runtime object
 func (store *Store) EmitPlainFile(in sops.TreeBranches) ([]byte, error) {
+	stores.WarnAboutDroppedDocuments("JSON", in)
 	out, err := store.jsonFromTreeBranch(in[0])
 	if err != nil {
 		return nil, fmt.Errorf("Error marshaling to json: %s", err)

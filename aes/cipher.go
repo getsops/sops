@@ -107,8 +107,6 @@ func (c Cipher) Decrypt(ciphertext string, key []byte, additionalData string) (p
 		plaintext, err = strconv.Atoi(decryptedValue)
 	case "float":
 		plaintext, err = strconv.ParseFloat(decryptedValue, 64)
-	case "bytes":
-		plaintext = decryptedBytes
 	case "bool":
 		plaintext, err = strconv.ParseBool(decryptedValue)
 	case "time":
@@ -120,8 +118,11 @@ func (c Cipher) Decrypt(ciphertext string, key []byte, additionalData string) (p
 	default:
 		return nil, fmt.Errorf("Unknown datatype: %s", encryptedValue.datatype)
 	}
+	if err != nil {
+		return nil, err
+	}
 	c.stash[stashKey{plaintext: plaintext, additionalData: additionalData}] = encryptedValue.iv
-	return plaintext, err
+	return plaintext, nil
 }
 
 func isEmpty(value interface{}) bool {
@@ -147,14 +148,14 @@ func (c Cipher) Encrypt(plaintext interface{}, key []byte, additionalData string
 		return "", fmt.Errorf("Could not initialize AES GCM encryption cipher: %s", err)
 	}
 	var iv []byte
-	if stash, ok := c.stash[stashKey{plaintext: plaintext, additionalData: additionalData}]; !ok {
+	if stash, ok := c.stash[stashKey{plaintext: plaintext, additionalData: additionalData}]; ok && len(stash) == nonceSize {
+		iv = stash
+	} else {
 		iv = make([]byte, nonceSize)
 		_, err = rand.Read(iv)
 		if err != nil {
 			return "", fmt.Errorf("Could not generate random bytes for IV: %s", err)
 		}
-	} else {
-		iv = stash
 	}
 	gcm, err := cipher.NewGCMWithNonceSize(aescipher, nonceSize)
 	if err != nil {

@@ -10,15 +10,16 @@ import (
 )
 
 type setOpts struct {
-	Cipher          sops.Cipher
-	InputStore      sops.Store
-	OutputStore     sops.Store
-	InputPath       string
-	IgnoreMAC       bool
-	TreePath        []interface{}
-	Value           interface{}
-	KeyServices     []keyservice.KeyServiceClient
-	DecryptionOrder []string
+	Cipher                    sops.Cipher
+	InputStore                sops.Store
+	OutputStore               sops.Store
+	InputPath                 string
+	IgnoreMAC                 bool
+	TreePath                  []interface{}
+	Value                     interface{}
+	KeyServices               []keyservice.KeyServiceClient
+	DecryptionOrder           []string
+	AcceptUnencryptedComments bool
 }
 
 func set(opts setOpts) ([]byte, bool, error) {
@@ -37,11 +38,12 @@ func set(opts setOpts) ([]byte, bool, error) {
 
 	// Decrypt the file
 	dataKey, err := common.DecryptTree(common.DecryptTreeOpts{
-		Cipher:          opts.Cipher,
-		IgnoreMac:       opts.IgnoreMAC,
-		Tree:            tree,
-		KeyServices:     opts.KeyServices,
-		DecryptionOrder: opts.DecryptionOrder,
+		Cipher:                    opts.Cipher,
+		IgnoreMac:                 opts.IgnoreMAC,
+		Tree:                      tree,
+		KeyServices:               opts.KeyServices,
+		DecryptionOrder:           opts.DecryptionOrder,
+		AcceptUnencryptedComments: opts.AcceptUnencryptedComments,
 	})
 	if err != nil {
 		return nil, false, err
@@ -49,7 +51,10 @@ func set(opts setOpts) ([]byte, bool, error) {
 
 	// Set the value
 	var changed bool
-	tree.Branches[0], changed = tree.Branches[0].Set(opts.TreePath, opts.Value)
+	tree.Branches[0], changed, err = tree.Branches[0].SetChecked(opts.TreePath, opts.Value)
+	if err != nil {
+		return nil, false, err
+	}
 
 	if err, code := validateFileForEncryption(opts.OutputStore, tree.Branches); err != nil {
 		return nil, false, common.NewExitError(err, code)

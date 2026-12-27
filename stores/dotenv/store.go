@@ -2,6 +2,7 @@ package dotenv //import "github.com/getsops/sops/v3/stores/dotenv"
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -48,6 +49,7 @@ func (store *Store) LoadPlainFile(in []byte) (sops.TreeBranches, error) {
 	var branch sops.TreeBranch
 
 	for _, line := range bytes.Split(in, []byte("\n")) {
+		line = bytes.TrimSuffix(line, []byte("\r"))
 		if len(line) == 0 {
 			continue
 		}
@@ -87,6 +89,7 @@ func (store *Store) EmitEncryptedFile(in sops.Tree) ([]byte, error) {
 // EmitPlainFile returns the plaintext file's bytes corresponding to a sops
 // runtime object
 func (store *Store) EmitPlainFile(in sops.TreeBranches) ([]byte, error) {
+	stores.WarnAboutDroppedDocuments("dotenv", in)
 	buffer := bytes.Buffer{}
 	for _, item := range in[0] {
 		if stores.IsComplexValue(item.Value) {
@@ -95,6 +98,8 @@ func (store *Store) EmitPlainFile(in sops.TreeBranches) ([]byte, error) {
 		var line string
 		if comment, ok := item.Key.(sops.Comment); ok {
 			line = fmt.Sprintf("#%s\n", comment.Value)
+		} else if item.Value == nil {
+			return nil, fmt.Errorf("cannot use null values in dotenv file; offending key %s", item.Key)
 		} else {
 			value, ok := item.Value.(string)
 			if !ok {
@@ -111,11 +116,20 @@ func (store *Store) EmitPlainFile(in sops.TreeBranches) ([]byte, error) {
 }
 
 // EmitValue returns a single value as bytes
-func (Store) EmitValue(v interface{}) ([]byte, error) {
-	if s, ok := v.(string); ok {
-		return []byte(s), nil
+func (store *Store) EmitValue(v interface{}) ([]byte, error) {
+	switch v := v.(type) {
+	case sops.TreeBranches:
+		return store.EmitPlainFile(v)
+	case sops.TreeBranch:
+		return store.EmitPlainFile(sops.TreeBranches{v})
+	case nil:
+		return nil, errors.New("the dotenv store does not support nil/null values")
+	default:
+		if stores.IsComplexValue(v) {
+			return nil, fmt.Errorf("the dotenv store only supports emitting simple values, got %T", v)
+		}
+		return []byte(stores.ValToString(v)), nil
 	}
-	return nil, fmt.Errorf("the dotenv store only supports emitting strings, got %T", v)
 }
 
 // EmitExample returns the bytes corresponding to an example Flat Tree runtime object

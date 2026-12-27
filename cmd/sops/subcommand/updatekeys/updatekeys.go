@@ -14,13 +14,15 @@ import (
 
 // Opts represents key operation options and config
 type Opts struct {
-	InputPath       string
-	ShamirThreshold int
-	KeyServices     []keyservice.KeyServiceClient
-	DecryptionOrder []string
-	Interactive     bool
-	ConfigPath      string
-	InputType       string
+	InputPath         string
+	ShamirThreshold   int
+	KeyServices       []keyservice.KeyServiceClient
+	DecryptionOrder   []string
+	Interactive       bool
+	EnsureConfigOrder bool
+	ConfigPath        string
+	InputType         string
+	OutputMode        string
 }
 
 // UpdateKeys update the keys for a given file
@@ -45,7 +47,10 @@ func updateFile(opts Opts) error {
 	if err != nil {
 		return err
 	}
-	store := common.DefaultStoreForPathOrFormat(sc, opts.InputPath, opts.InputType)
+	store, err := common.DefaultStoreForPathOrFormat(sc, opts.InputPath, opts.InputType)
+	if err != nil {
+		return fmt.Errorf("invalid --input-type: %w", err)
+	}
 	log.Printf("Syncing keys for file %s", opts.InputPath)
 	tree, err := common.LoadEncryptedFile(store, opts.InputPath)
 	if err != nil {
@@ -59,11 +64,12 @@ func updateFile(opts Opts) error {
 		return fmt.Errorf("The config file %s does not contain any creation rule", opts.ConfigPath)
 	}
 
-	diffs := common.DiffKeyGroups(tree.Metadata.KeyGroups, conf.KeyGroups)
+	diffs := common.DiffKeyGroups(tree.Metadata.KeyGroups, conf.KeyGroups, opts.EnsureConfigOrder)
 	keysWillChange := false
 	for _, diff := range diffs {
-		if len(diff.Added) > 0 || len(diff.Removed) > 0 {
+		if len(diff.Added) > 0 || len(diff.Removed) > 0 || diff.OrderChanged {
 			keysWillChange = true
+			break
 		}
 	}
 
@@ -74,6 +80,10 @@ func updateFile(opts Opts) error {
 		shamirThreshold = opts.ShamirThreshold
 	}
 	shamirThreshold = min(shamirThreshold, len(conf.KeyGroups))
+	if shamirThreshold == 1 && opts.ShamirThreshold != 1 {
+		// The threshold isn't used with a single key group, and 1 is invalid once there are more.
+		shamirThreshold = 0
+	}
 	var shamirThresholdWillChange = tree.Metadata.ShamirThreshold != shamirThreshold
 
 	if !keysWillChange && !shamirThresholdWillChange {
@@ -112,14 +122,9 @@ func updateFile(opts Opts) error {
 	if err != nil {
 		return common.NewExitError(fmt.Sprintf("Could not marshal tree: %s", err), codes.ErrorDumpingTree)
 	}
-	outputFile, err := os.Create(opts.InputPath)
+	err = common.WriteFileInplace(opts.InputPath, output, opts.OutputMode)
 	if err != nil {
-		return fmt.Errorf("could not open file for writing: %s", err)
-	}
-	defer outputFile.Close()
-	_, err = outputFile.Write(output)
-	if err != nil {
-		return fmt.Errorf("error writing to file: %s", err)
+		return err
 	}
 	log.Printf("File %s synced with new keys", opts.InputPath)
 	return nil

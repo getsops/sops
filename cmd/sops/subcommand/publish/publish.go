@@ -14,7 +14,6 @@ import (
 	"github.com/getsops/sops/v3/keyservice"
 	"github.com/getsops/sops/v3/logging"
 	"github.com/getsops/sops/v3/publish"
-	"github.com/getsops/sops/v3/version"
 
 	"github.com/sirupsen/logrus"
 )
@@ -27,16 +26,17 @@ func init() {
 
 // Opts represents publish options and config
 type Opts struct {
-	Interactive     bool
-	Cipher          sops.Cipher
-	ConfigPath      string
-	InputPath       string
-	KeyServices     []keyservice.KeyServiceClient
-	DecryptionOrder []string
-	InputStore      sops.Store
-	OmitExtensions  bool
-	Recursive       bool
-	RootPath        string
+	Interactive               bool
+	Cipher                    sops.Cipher
+	ConfigPath                string
+	InputPath                 string
+	KeyServices               []keyservice.KeyServiceClient
+	DecryptionOrder           []string
+	InputStore                sops.Store
+	OmitExtensions            bool
+	Recursive                 bool
+	RootPath                  string
+	AcceptUnencryptedComments bool
 }
 
 // Run publish operation
@@ -55,17 +55,9 @@ func Run(opts Opts) error {
 		return errors.New("no destination configured for this file")
 	}
 
-	var destinationPath string
-	if opts.Recursive {
-		destinationPath, err = filepath.Rel(opts.RootPath, opts.InputPath)
-		if err != nil {
-			return err
-		}
-	} else {
-		_, destinationPath = filepath.Split(path)
-	}
-	if opts.OmitExtensions || conf.OmitExtensions {
-		destinationPath = strings.TrimSuffix(destinationPath, filepath.Ext(path))
+	destinationPath, err := getDestinationPath(opts, path, opts.OmitExtensions || conf.OmitExtensions)
+	if err != nil {
+		return err
 	}
 
 	// Check that this is a sops-encrypted file
@@ -82,17 +74,18 @@ func Run(opts Opts) error {
 		if len(conf.KeyGroups[0]) != 0 {
 			log.Debug("Re-encrypting tree before publishing")
 			_, err = common.DecryptTree(common.DecryptTreeOpts{
-				Cipher:          opts.Cipher,
-				IgnoreMac:       false,
-				Tree:            tree,
-				KeyServices:     opts.KeyServices,
-				DecryptionOrder: opts.DecryptionOrder,
+				Cipher:                    opts.Cipher,
+				IgnoreMac:                 false,
+				Tree:                      tree,
+				KeyServices:               opts.KeyServices,
+				DecryptionOrder:           opts.DecryptionOrder,
+				AcceptUnencryptedComments: opts.AcceptUnencryptedComments,
 			})
 			if err != nil {
 				return err
 			}
 
-			diffs := common.DiffKeyGroups(tree.Metadata.KeyGroups, conf.KeyGroups)
+			diffs := common.DiffKeyGroups(tree.Metadata.KeyGroups, conf.KeyGroups, false)
 			keysWillChange := false
 			for _, diff := range diffs {
 				if len(diff.Added) > 0 || len(diff.Removed) > 0 {
@@ -104,12 +97,22 @@ func Run(opts Opts) error {
 				common.PrettyPrintDiffs(diffs)
 			}
 
-			tree.Metadata = sops.Metadata{
-				KeyGroups:         conf.KeyGroups,
-				UnencryptedSuffix: conf.UnencryptedSuffix,
-				EncryptedSuffix:   conf.EncryptedSuffix,
-				Version:           version.Version,
-				ShamirThreshold:   conf.ShamirThreshold,
+			tree.Metadata = common.MetadataFromEncryptionConfig(common.EncryptConfig{
+				KeyGroups:               conf.KeyGroups,
+				UnencryptedSuffix:       conf.UnencryptedSuffix,
+				EncryptedSuffix:         conf.EncryptedSuffix,
+				UnencryptedRegex:        conf.UnencryptedRegex,
+				EncryptedRegex:          conf.EncryptedRegex,
+				UnencryptedCommentRegex: conf.UnencryptedCommentRegex,
+				EncryptedCommentRegex:   conf.EncryptedCommentRegex,
+				MACOnlyEncrypted:        conf.MACOnlyEncrypted,
+				GroupThreshold:          conf.ShamirThreshold,
+			})
+			// Same default as when encrypting a file. Files without any of these settings
+			// are decrypted with the default suffix, so it also has to be used here.
+			if conf.UnencryptedSuffix == "" && conf.EncryptedSuffix == "" && conf.UnencryptedRegex == "" &&
+				conf.EncryptedRegex == "" && conf.UnencryptedCommentRegex == "" && conf.EncryptedCommentRegex == "" {
+				tree.Metadata.UnencryptedSuffix = sops.DefaultUnencryptedSuffix
 			}
 
 			dataKey, errs := tree.GenerateDataKeyWithKeyServices(opts.KeyServices)
@@ -139,11 +142,12 @@ func Run(opts Opts) error {
 		}
 	case *publish.VaultDestination:
 		_, err = common.DecryptTree(common.DecryptTreeOpts{
-			Cipher:          opts.Cipher,
-			IgnoreMac:       false,
-			Tree:            tree,
-			KeyServices:     opts.KeyServices,
-			DecryptionOrder: opts.DecryptionOrder,
+			Cipher:                    opts.Cipher,
+			IgnoreMac:                 false,
+			Tree:                      tree,
+			KeyServices:               opts.KeyServices,
+			DecryptionOrder:           opts.DecryptionOrder,
+			AcceptUnencryptedComments: opts.AcceptUnencryptedComments,
 		})
 		if err != nil {
 			return err
@@ -186,4 +190,21 @@ func Run(opts Opts) error {
 	}
 
 	return nil
+}
+
+// getDestinationPath returns the path of the file in the destination, always with forward slashes
+func getDestinationPath(opts Opts, path string, omitExtensions bool) (string, error) {
+	_, destinationPath := filepath.Split(path)
+	if opts.Recursive {
+		var err error
+		destinationPath, err = filepath.Rel(opts.RootPath, opts.InputPath)
+		if err != nil {
+			return "", err
+		}
+	}
+	// The name of a file such as .env is not an extension
+	if ext := filepath.Ext(path); omitExtensions && ext != filepath.Base(path) {
+		destinationPath = strings.TrimSuffix(destinationPath, ext)
+	}
+	return filepath.ToSlash(destinationPath), nil
 }
