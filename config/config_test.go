@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"path/filepath"
 	"testing"
 
 	"github.com/getsops/sops/v3/keys"
@@ -742,6 +743,26 @@ func TestLoadConfigFileWithVaultDestinationRules(t *testing.T) {
 	assert.Nil(t, err)
 	assert.NotNil(t, conf.Destination)
 	assert.Contains(t, conf.Destination.Path("barfoo"), "/v1/kv/barfoo/barfoo")
+}
+
+func TestPathRegexMatchesNativeSeparators(t *testing.T) {
+	// path_regex is written with forward slashes; paths must be normalized
+	// before matching so it works on Windows too
+	conf, err := parseCreationRuleForFile(parseConfigFile(sampleConfigWithPath, t), "/conf/path", filepath.Join("foo", "bar2000"), nil)
+	assert.Nil(t, err)
+	assert.Equal(t, "2", conf.KeyGroups[0][0].ToString())
+}
+
+func TestDestinationRulePathRegexMatchesNativeSeparators(t *testing.T) {
+	conf, err := parseDestinationRuleForFile(parseConfigFile([]byte(`
+destination_rules:
+  - path_regex: "secrets/.*\\.env$"
+    s3_bucket: "foobar"
+    recreation_rule:
+      pgp: newpgp
+`), t), filepath.Join("secrets", "prod.env"), nil)
+	assert.Nil(t, err)
+	assert.NotNil(t, conf.Destination)
 }
 
 func TestCreationRuleNativeKeyLists(t *testing.T) {
