@@ -504,11 +504,13 @@ func main() {
 				if err != nil {
 					return toExitError(err)
 				}
+				files, skipped := 0, 0
 				err = filepath.Walk(path, func(subPath string, info os.FileInfo, err error) error {
 					if err != nil {
 						return toExitError(err)
 					}
 					if !info.IsDir() {
+						files++
 						inputStore, err := inputStore(c, subPath)
 						if err != nil {
 							return toExitError(err)
@@ -526,6 +528,11 @@ func main() {
 							Recursive:                 c.Bool("recursive"),
 							AcceptUnencryptedComments: c.Bool("accept-unencrypted-comments"),
 						})
+						if c.Bool("recursive") && errors.Is(err, config.ErrNoMatchingDestination) {
+							fmt.Fprintf(os.Stderr, "Skipping %s: no matching destination rule\n", subPath)
+							skipped++
+							return nil
+						}
 						if cliErr, ok := err.(*cli.ExitError); ok && cliErr != nil {
 							return cliErr
 						} else if err != nil {
@@ -536,6 +543,13 @@ func main() {
 				})
 				if err != nil {
 					return toExitError(err)
+				}
+				if skipped > 0 {
+					msg := fmt.Sprintf("Error: skipped %d of %d files with no matching destination rule", skipped, files)
+					if skipped == files {
+						msg = "Error: skipped all files, no destination rule matches any of them"
+					}
+					return common.NewExitError(msg, codes.NoMatchingDestinationRule)
 				}
 				return nil
 			},
