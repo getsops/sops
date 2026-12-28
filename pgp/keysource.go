@@ -345,6 +345,7 @@ func (key *MasterKey) encryptWithGnuPG(ctx context.Context, dataKey []byte) erro
 	fingerprint := shortenFingerprint(key.Fingerprint)
 
 	args := []string{
+		"--rfc4880",
 		"--no-default-recipient",
 		"--yes",
 		"--encrypt",
