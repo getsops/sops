@@ -86,7 +86,7 @@ func warnMoreThanOnePositionalArgument(c *cli.Context) {
 func warnGlobalFlagsShadowedBySubcommand(c *cli.Context) {
 	for _, flag := range c.Command.Flags {
 		name := strings.TrimSpace(strings.SplitN(flag.GetName(), ",", 2)[0])
-		if name == "verbose" {
+		if name == "verbose" || name == "mac-only-encrypted" {
 			continue
 		}
 		if c.GlobalIsSet(name) && !c.IsSet(name) {
