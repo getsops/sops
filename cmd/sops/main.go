@@ -795,6 +795,10 @@ func main() {
 					Name:  "ensure-config-order",
 					Usage: "also update the file when recipient order within a key type differs from the configuration",
 				},
+				cli.BoolFlag{
+					Name:  "use-config-shamir-threshold",
+					Usage: "use shamir_threshold from the configuration file if --shamir-secret-sharing-threshold is not set",
+				},
 				cli.StringFlag{
 					Name:  "input-type",
 					Usage: "currently ini, json, yaml, dotenv and binary are supported. If not set, sops will use the file's extension to determine the type",
@@ -822,14 +826,15 @@ func main() {
 				failedCounter := 0
 				for _, path := range c.Args() {
 					err := updatekeys.UpdateKeys(updatekeys.Opts{
-						InputPath:         path,
-						ShamirThreshold:   c.Int("shamir-secret-sharing-threshold"),
-						KeyServices:       keyservices(c),
-						Interactive:       !c.Bool("yes"),
-						EnsureConfigOrder: c.Bool("ensure-config-order"),
-						ConfigPath:        configPath,
-						InputType:         c.String("input-type"),
-						OutputMode:        c.String("output-mode"),
+						InputPath:                path,
+						ShamirThreshold:          c.Int("shamir-secret-sharing-threshold"),
+						KeyServices:              keyservices(c),
+						Interactive:              !c.Bool("yes"),
+						EnsureConfigOrder:        c.Bool("ensure-config-order"),
+						UseConfigShamirThreshold: c.Bool("use-config-shamir-threshold"),
+						ConfigPath:               configPath,
+						InputType:                c.String("input-type"),
+						OutputMode:               c.String("output-mode"),
 					})
 
 					if c.NArg() == 1 {

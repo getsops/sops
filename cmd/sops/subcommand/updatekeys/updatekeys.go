@@ -14,15 +14,16 @@ import (
 
 // Opts represents key operation options and config
 type Opts struct {
-	InputPath         string
-	ShamirThreshold   int
-	KeyServices       []keyservice.KeyServiceClient
-	DecryptionOrder   []string
-	Interactive       bool
-	EnsureConfigOrder bool
-	ConfigPath        string
-	InputType         string
-	OutputMode        string
+	InputPath                string
+	ShamirThreshold          int
+	KeyServices              []keyservice.KeyServiceClient
+	DecryptionOrder          []string
+	Interactive              bool
+	EnsureConfigOrder        bool
+	UseConfigShamirThreshold bool
+	ConfigPath               string
+	InputType                string
+	OutputMode               string
 }
 
 // UpdateKeys update the keys for a given file
@@ -73,9 +74,10 @@ func updateFile(opts Opts) error {
 		}
 	}
 
-	// TODO: use conf.ShamirThreshold instead of tree.Metadata.ShamirThreshold in the next line?
-	//       Or make this configurable?
-	var shamirThreshold = tree.Metadata.ShamirThreshold
+	shamirThreshold := tree.Metadata.ShamirThreshold
+	if opts.UseConfigShamirThreshold {
+		shamirThreshold = conf.ShamirThreshold
+	}
 	if opts.ShamirThreshold != 0 {
 		shamirThreshold = opts.ShamirThreshold
 	}
