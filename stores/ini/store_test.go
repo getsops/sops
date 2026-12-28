@@ -364,3 +364,17 @@ bool  = true
 		assert.Equal(t, tc.expectedError, err.Error())
 	}
 }
+
+func TestEmitComplexValues(t *testing.T) {
+	store := &Store{}
+	for _, value := range []interface{}{
+		sops.TreeBranch{{Key: "nested", Value: "value"}},
+		[]interface{}{"a", "b"},
+	} {
+		_, err := store.EmitPlainFile(sops.TreeBranches{{{
+			Key:   "section",
+			Value: sops.TreeBranch{{Key: "key", Value: value}},
+		}}})
+		assert.ErrorContains(t, err, "cannot use complex value in INI file; offending key key")
+	}
+}
