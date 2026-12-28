@@ -1,6 +1,7 @@
 package ini
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -8,6 +9,26 @@ import (
 	"github.com/getsops/sops/v3"
 	"github.com/stretchr/testify/assert"
 )
+
+func TestEmitInvalidKeys(t *testing.T) {
+	store := &Store{}
+	for _, key := range []string{"#a", ";a", "[a]", "-", " a", "a ", "a\nb", "a`=b"} {
+		_, err := store.EmitPlainFile(sops.TreeBranches{{{
+			Key:   "section",
+			Value: sops.TreeBranch{{Key: key, Value: "value"}},
+		}}})
+		assert.ErrorContains(t, err, fmt.Sprintf("cannot use key %q in INI file", key))
+	}
+	// Unusual keys that can be read back are still accepted.
+	for _, key := range []string{"a#b", "a;b", "-a", "a b", "a=b", "a:b", "#a=b", "a`b", "\"a"} {
+		section := sops.TreeItem{Key: "section", Value: sops.TreeBranch{{Key: key, Value: "value"}}}
+		out, err := store.EmitPlainFile(sops.TreeBranches{{section}})
+		assert.NoError(t, err)
+		loaded, err := store.LoadPlainFile(out)
+		assert.NoError(t, err)
+		assert.Contains(t, loaded[0], section)
+	}
+}
 
 func TestDecodeIni(t *testing.T) {
 	in := `

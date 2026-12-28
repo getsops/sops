@@ -72,6 +72,9 @@ func (store Store) encodeTree(branches sops.TreeBranches) ([]byte, error) {
 					if !ok {
 						return nil, fmt.Errorf("cannot use non-string keys in INI files; offending key %q", keyVal.Key)
 					}
+					if !isReadableKey(key) {
+						return nil, fmt.Errorf("cannot use key %q in INI file, since it cannot be read back", key)
+					}
 					lastItem, err = section.NewKey(key, stores.ValToString(keyVal.Value))
 					if err != nil {
 						return nil, fmt.Errorf("Error encoding key: %s", err)
@@ -84,6 +87,21 @@ func (store Store) encodeTree(branches sops.TreeBranches) ([]byte, error) {
 	var buffer bytes.Buffer
 	iniFile.WriteTo(&buffer)
 	return buffer.Bytes(), nil
+}
+
+// isReadableKey returns whether the INI library can read back a key that it
+// wrote. The library quotes a key if it contains a double quote, a delimiter
+// (both with backticks), or a backtick (with three double quotes). Without
+// quotes, the first character of the key can turn the line into a comment or a
+// section, and '-' stands for an auto-incremented key.
+func isReadableKey(key string) bool {
+	if strings.TrimSpace(key) != key || strings.Contains(key, "\n") {
+		return false
+	}
+	if strings.ContainsAny(key, "\"=:") {
+		return !strings.Contains(key, "`")
+	}
+	return strings.Contains(key, "`") || key != "-" && strings.IndexAny(key, "#;[") != 0
 }
 
 // iniComment prepares a comment for the INI library. When writing, the
