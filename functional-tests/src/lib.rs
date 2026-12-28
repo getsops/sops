@@ -230,6 +230,77 @@ bar: baz
     }
 
     #[test]
+    fn publish_recursive_skips_unmatched_files() {
+        let dir = TMP_DIR.path().join("publish_recursive");
+        std::fs::create_dir_all(&dir).expect("Unable to create temporary directory");
+        let matched_path = dir.join("test_encrypt_publish_vault.json");
+        std::fs::write(&matched_path, b"{\"foo\": 2}").expect("Error writing to temporary file");
+        // Walked before the matched file, so exit code 204 also shows the walk went on after it.
+        std::fs::write(dir.join("skipped.json"), b"{\"foo\": 2}")
+            .expect("Error writing to temporary file");
+        assert!(
+            Command::new(SOPS_BINARY_PATH)
+                .arg("encrypt")
+                .arg("-i")
+                .arg(&matched_path)
+                .output()
+                .expect("Error running sops")
+                .status
+                .success(),
+            "SOPS failed to encrypt a file"
+        );
+        let output = Command::new(SOPS_BINARY_PATH)
+            .arg("publish")
+            .arg("--yes")
+            .arg("--recursive")
+            .arg(&dir)
+            .output()
+            .expect("Error running sops");
+        assert_eq!(
+            output.status.code(),
+            Some(204),
+            "sops publish didn't report the skipped file"
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("skipped.json: no matching destination rule"),
+            "skipped file was not reported: {}",
+            stderr
+        );
+        assert!(
+            stderr.contains("skipped 1 of 2 files"),
+            "number of skipped files was not reported: {}",
+            stderr
+        );
+    }
+
+    #[test]
+    fn publish_recursive_reports_when_all_files_are_skipped() {
+        let dir = TMP_DIR.path().join("publish_recursive_all_skipped");
+        std::fs::create_dir_all(&dir).expect("Unable to create temporary directory");
+        std::fs::write(dir.join("skipped.json"), b"{\"foo\": 2}")
+            .expect("Error writing to temporary file");
+        let output = Command::new(SOPS_BINARY_PATH)
+            .arg("publish")
+            .arg("--yes")
+            .arg("--recursive")
+            .arg(&dir)
+            .output()
+            .expect("Error running sops");
+        assert_eq!(
+            output.status.code(),
+            Some(204),
+            "sops publish didn't report the skipped file"
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("skipped all files"),
+            "sops publish didn't report that nothing was published: {}",
+            stderr
+        );
+    }
+
+    #[test]
     #[ignore]
     fn encrypt_json_file_kms() {
         let kms_arn =
