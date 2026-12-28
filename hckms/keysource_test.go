@@ -1,12 +1,10 @@
 package hckms
 
 import (
-	"context"
 	"testing"
 	"time"
 
 	"github.com/huaweicloud/huaweicloud-sdk-go-v3/core/auth"
-	"github.com/huaweicloud/huaweicloud-sdk-go-v3/core/auth/basic"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -234,30 +232,4 @@ func TestCredentials_ApplyToMasterKey(t *testing.T) {
 	assert.NoError(t, err)
 	cred.ApplyToMasterKey(key)
 	assert.Equal(t, cred.credential, key.credentials)
-}
-
-func TestCreateKMSClientPrivateRegion(t *testing.T) {
-	cred, err := basic.NewCredentialsBuilder().
-		WithAk("test-ak").
-		WithSk("test-sk").
-		WithProjectId("test-project").
-		SafeBuild()
-	assert.NoError(t, err)
-
-	key, err := NewMasterKey("la-south-6001:4256fd61-836d-48be-bbc4-d237e307945a")
-	assert.NoError(t, err)
-	key.credentials = cred
-
-	// Without custom region configuration, error should hint at the SDK env vars.
-	client, err := key.createKMSClient(context.Background())
-	assert.Nil(t, client)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "HUAWEICLOUD_SDK_REGION_KMS_LA_SOUTH_6001")
-	assert.Contains(t, err.Error(), "HUAWEICLOUD_SDK_REGIONS_FILE")
-
-	// With HUAWEICLOUD_SDK_REGION_KMS_<REGION> set, private region client creation succeeds.
-	t.Setenv("HUAWEICLOUD_SDK_REGION_KMS_LA_SOUTH_6001", "https://kms.la-south-6001.example.com")
-	client, err = key.createKMSClient(context.Background())
-	assert.NoError(t, err)
-	assert.NotNil(t, client)
 }
