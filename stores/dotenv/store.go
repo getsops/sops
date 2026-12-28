@@ -89,6 +89,9 @@ func (store *Store) EmitEncryptedFile(in sops.Tree) ([]byte, error) {
 // EmitPlainFile returns the plaintext file's bytes corresponding to a sops
 // runtime object
 func (store *Store) EmitPlainFile(in sops.TreeBranches) ([]byte, error) {
+	if len(in) == 0 {
+		return nil, nil
+	}
 	stores.WarnAboutDroppedDocuments("dotenv", in)
 	buffer := bytes.Buffer{}
 	for _, item := range in[0] {
@@ -97,12 +100,15 @@ func (store *Store) EmitPlainFile(in sops.TreeBranches) ([]byte, error) {
 		}
 		var line string
 		if comment, ok := item.Key.(sops.Comment); ok {
+			if strings.ContainsAny(comment.Value, "\r\n") {
+				return nil, fmt.Errorf("cannot use comments that contain line breaks in dotenv file; offending comment %q", comment.Value)
+			}
 			line = fmt.Sprintf("#%s\n", comment.Value)
 		} else if item.Value == nil {
 			return nil, fmt.Errorf("cannot use null values in dotenv file; offending key %s", item.Key)
 		} else {
 			// Such a key cannot be read back.
-			if key, ok := item.Key.(string); ok && (strings.HasPrefix(key, "#") || strings.ContainsAny(key, "=\n")) {
+			if key, ok := item.Key.(string); ok && (strings.HasPrefix(key, "#") || strings.ContainsAny(key, "=\r\n")) {
 				return nil, fmt.Errorf("cannot use keys that start with '#' or contain '=' or line breaks in dotenv file; offending key %q", key)
 			}
 			value, ok := item.Value.(string)
