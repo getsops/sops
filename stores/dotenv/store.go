@@ -101,6 +101,10 @@ func (store *Store) EmitPlainFile(in sops.TreeBranches) ([]byte, error) {
 		} else if item.Value == nil {
 			return nil, fmt.Errorf("cannot use null values in dotenv file; offending key %s", item.Key)
 		} else {
+			// Such a key cannot be read back.
+			if key, ok := item.Key.(string); ok && (strings.HasPrefix(key, "#") || strings.ContainsAny(key, "=\n")) {
+				return nil, fmt.Errorf("cannot use keys that start with '#' or contain '=' or line breaks in dotenv file; offending key %q", key)
+			}
 			value, ok := item.Value.(string)
 			if !ok {
 				value = stores.ValToString(item.Value)
