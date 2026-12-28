@@ -267,6 +267,37 @@ bar: baz
             "skipped file was not reported: {}",
             stderr
         );
+        assert!(
+            stderr.contains("skipped 1 of 2 files"),
+            "number of skipped files was not reported: {}",
+            stderr
+        );
+    }
+
+    #[test]
+    fn publish_recursive_reports_when_all_files_are_skipped() {
+        let dir = TMP_DIR.path().join("publish_recursive_all_skipped");
+        std::fs::create_dir_all(&dir).expect("Unable to create temporary directory");
+        std::fs::write(dir.join("skipped.json"), b"{\"foo\": 2}")
+            .expect("Error writing to temporary file");
+        let output = Command::new(SOPS_BINARY_PATH)
+            .arg("publish")
+            .arg("--yes")
+            .arg("--recursive")
+            .arg(&dir)
+            .output()
+            .expect("Error running sops");
+        assert_eq!(
+            output.status.code(),
+            Some(204),
+            "sops publish didn't report the skipped file"
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("skipped all files"),
+            "sops publish didn't report that nothing was published: {}",
+            stderr
+        );
     }
 
     #[test]
