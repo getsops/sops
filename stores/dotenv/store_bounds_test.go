@@ -24,17 +24,27 @@ func TestEmitPlainFileEmptyAndCRKeyAndMultilineComment(t *testing.T) {
 		require.Error(t, err)
 	})
 
-	t.Run("comment containing newline is rejected", func(t *testing.T) {
-		_, err := store.EmitPlainFile(sops.TreeBranches{{
-			{Key: sops.Comment{Value: "ok\nINJECTED=1"}, Value: nil},
-		}})
-		require.Error(t, err)
-	})
+	for _, tc := range []struct {
+		name    string
+		comment string
+	}{
+		{"comment containing LF is split and prefixed", "ok\nINJECTED=1"},
+		{"comment containing CR is split and prefixed", "ok\rINJECTED=1"},
+		{"comment containing CRLF is split and prefixed", "ok\r\nINJECTED=1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := store.EmitPlainFile(sops.TreeBranches{{
+				{Key: sops.Comment{Value: tc.comment}, Value: nil},
+			}})
+			require.NoError(t, err)
+			assert.Equal(t, "#ok\n#INJECTED=1\n", string(out))
 
-	t.Run("comment containing CR is rejected", func(t *testing.T) {
-		_, err := store.EmitPlainFile(sops.TreeBranches{{
-			{Key: sops.Comment{Value: "ok\rINJECTED=1"}, Value: nil},
-		}})
-		require.Error(t, err)
-	})
+			parsed, err := store.LoadPlainFile(out)
+			require.NoError(t, err)
+			assert.Equal(t, sops.TreeBranches{{
+				{Key: sops.Comment{Value: "ok"}, Value: nil},
+				{Key: sops.Comment{Value: "INJECTED=1"}, Value: nil},
+			}}, parsed)
+		})
+	}
 }

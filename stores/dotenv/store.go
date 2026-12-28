@@ -100,10 +100,13 @@ func (store *Store) EmitPlainFile(in sops.TreeBranches) ([]byte, error) {
 		}
 		var line string
 		if comment, ok := item.Key.(sops.Comment); ok {
-			if strings.ContainsAny(comment.Value, "\r\n") {
-				return nil, fmt.Errorf("cannot use comments that contain line breaks in dotenv file; offending comment %q", comment.Value)
+			normalized := strings.ReplaceAll(comment.Value, "\r\n", "\n")
+			normalized = strings.ReplaceAll(normalized, "\r", "\n")
+			var commentBuf strings.Builder
+			for _, part := range strings.Split(normalized, "\n") {
+				fmt.Fprintf(&commentBuf, "#%s\n", part)
 			}
-			line = fmt.Sprintf("#%s\n", comment.Value)
+			line = commentBuf.String()
 		} else if item.Value == nil {
 			return nil, fmt.Errorf("cannot use null values in dotenv file; offending key %s", item.Key)
 		} else {
