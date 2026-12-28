@@ -67,6 +67,8 @@ func (store Store) encodeTree(branches sops.TreeBranches) ([]byte, error) {
 					}
 				} else if keyVal.Value == nil {
 					return nil, fmt.Errorf("cannot use null values in INI file; offending key %s", keyVal.Key)
+				} else if stores.IsComplexValue(keyVal.Value) {
+					return nil, fmt.Errorf("cannot use complex value in INI file; offending key %s", keyVal.Key)
 				} else {
 					key, ok := keyVal.Key.(string)
 					if !ok {
