@@ -453,6 +453,17 @@ func (branch TreeBranch) walkSlice(in []interface{}, path []string, commentsStac
 		if err != nil {
 			return nil, err
 		}
+		if vIsComment && newV == "" {
+			// The cipher does not encrypt empty values, but returns an empty string for them.
+			// This would be an additional item in the slice. Therefore we encrypt a space instead.
+			newV, err = branch.walkValue(Comment{Value: " "}, path, commentsStack, onLeaves)
+			if err != nil {
+				return nil, err
+			}
+		} else if !vIsComment && newV == (Comment{Value: " "}) {
+			// This is an empty comment that was encrypted as a space.
+			newV = Comment{}
+		}
 		in[i] = newV
 		// When encrypting comments in a slice, the Comment is converted to a non-Comment.
 		// When decrypting that non-Comment, the result is once again a Comment.
@@ -714,7 +725,12 @@ func (tree Tree) DecryptWithOptions(key []byte, cipher Cipher, options *DecryptO
 			if encrypted {
 				var err error
 				pathString := strings.Join(path, ":") + ":"
-				if isComment {
+				if isComment && c.Value == "" {
+					// Empty comments in maps are not encrypted, and can end up in a slice when the
+					// file is loaded. There, the empty string that the cipher returns for them would
+					// be an additional item.
+					v = c
+				} else if isComment {
 					v, err = cipher.Decrypt(c.Value, key, pathString)
 					if err != nil {
 						if !options.AcceptUnencryptedComments {

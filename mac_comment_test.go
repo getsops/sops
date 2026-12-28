@@ -83,3 +83,58 @@ func TestInlineCommentRoundTrip(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, branches(), tree.Branches)
 }
+
+// TestEmptyCommentInSequence checks that a comment without text in a sequence
+// stays a comment, and does not become an empty string, which would be an
+// additional item in the sequence.
+func TestEmptyCommentInSequence(t *testing.T) {
+	list := func() []interface{} {
+		return []interface{}{
+			sops.Comment{Value: " encrypt this"},
+			sops.Comment{Value: ""},
+			sops.Comment{Value: " another line"},
+			"foo",
+			"",
+			sops.Comment{Value: ""},
+		}
+	}
+	for _, metadata := range []sops.Metadata{
+		{},
+		{EncryptedCommentRegex: "encrypt this"},
+	} {
+		tree := sops.Tree{
+			Branches: sops.TreeBranches{{{Key: "list", Value: list()}}},
+			Metadata: metadata,
+		}
+		cipher := aes.NewCipher()
+		key := bytes.Repeat([]byte{'k'}, 32)
+
+		encMAC, err := tree.Encrypt(key, cipher)
+		assert.NoError(t, err)
+		// The comment has to be encrypted like other comments in sequences. If it stayed a YAML comment,
+		// it could end up in another place when the encrypted file is loaded.
+		assert.Regexp(t, `^ENC\[.*,type:comment\]$`, tree.Branches[0][0].Value.([]interface{})[1])
+
+		decMAC, err := tree.Decrypt(key, cipher)
+		assert.NoError(t, err)
+		assert.Equal(t, encMAC, decMAC)
+		assert.Equal(t, list(), tree.Branches[0][0].Value)
+	}
+}
+
+// TestUnencryptedCommentInSequence checks that comments in a sequence that are not encrypted
+// stay as they are. Empty comments in maps are never encrypted, and can be part of a sequence
+// when the file is loaded again, so they have to be accepted in any case.
+func TestUnencryptedCommentInSequence(t *testing.T) {
+	key := bytes.Repeat([]byte{'k'}, 32)
+	for comment, acceptUnencrypted := range map[string]bool{"": false, " ": true} {
+		list := func() []interface{} {
+			return []interface{}{sops.Comment{Value: comment}}
+		}
+		tree := sops.Tree{Branches: sops.TreeBranches{{{Key: "list", Value: list()}}}}
+		options := &sops.DecryptOptions{AcceptUnencryptedComments: acceptUnencrypted}
+		_, err := tree.DecryptWithOptions(key, aes.NewCipher(), options)
+		assert.NoError(t, err)
+		assert.Equal(t, list(), tree.Branches[0][0].Value)
+	}
+}
