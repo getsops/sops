@@ -37,6 +37,7 @@ func validate(opts validateOpts) error {
 		KeyServices:               opts.KeyServices,
 		DecryptionOrder:           opts.DecryptionOrder,
 		AcceptUnencryptedComments: opts.AcceptUnencryptedComments,
+		RedactCommentContents:     true,
 	})
 	if err != nil {
 		return validationError(err)

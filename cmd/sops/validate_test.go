@@ -30,6 +30,18 @@ func TestValidateCLI(t *testing.T) {
 		require.NotContains(t, output, secret)
 	})
 
+	t.Run("unencrypted comment with default flags", func(t *testing.T) {
+		const comment = "test-comment-that-must-not-be-printed"
+		withComment := filepath.Join(t.TempDir(), "comment.yaml")
+		// Add a legacy-style plaintext comment without changing the MAC.
+		contents := append([]byte("# "+comment+"\n"), encrypted...)
+		require.NoError(t, os.WriteFile(withComment, contents, 0600))
+		output, code := runValidateCLI(t, withComment)
+		require.Zero(t, code, "%s", output)
+		require.Contains(t, output, "Valid SOPS file")
+		require.NotContains(t, output, comment)
+	})
+
 	t.Run("wrong key", func(t *testing.T) {
 		t.Setenv(age.SopsAgeKeyEnv, "")
 		newTestAgeKey(t)
