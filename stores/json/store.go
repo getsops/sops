@@ -225,35 +225,37 @@ func (store Store) encodeValue(v interface{}) ([]byte, error) {
 }
 
 func (store Store) encodeArray(array []interface{}) ([]byte, error) {
-	out := "["
+	var out bytes.Buffer
+	out.WriteString("[")
 	empty := true
 	for _, item := range array {
 		if _, ok := item.(sops.Comment); ok {
 			continue
 		}
 		if !empty {
-			out += ","
+			out.WriteString(",")
 		}
 		v, err := store.encodeValue(item)
 		if err != nil {
 			return nil, err
 		}
-		out += string(v)
+		out.Write(v)
 		empty = false
 	}
-	out += "]"
-	return []byte(out), nil
+	out.WriteString("]")
+	return out.Bytes(), nil
 }
 
 func (store Store) encodeTree(tree sops.TreeBranch) ([]byte, error) {
-	out := "{"
+	var out bytes.Buffer
+	out.WriteString("{")
 	empty := true
 	for _, item := range tree {
 		if _, ok := item.Key.(sops.Comment); ok {
 			continue
 		}
 		if !empty {
-			out += ","
+			out.WriteString(",")
 		}
 		v, err := store.encodeValue(item.Value)
 		if err != nil {
@@ -263,10 +265,13 @@ func (store Store) encodeTree(tree sops.TreeBranch) ([]byte, error) {
 		if err != nil {
 			return nil, fmt.Errorf("Error encoding key %s: %s", k, err)
 		}
-		out += string(k) + `: ` + string(v)
+		out.Write(k)
+		out.WriteString(`: `)
+		out.Write(v)
 		empty = false
 	}
-	return []byte(out + "}"), nil
+	out.WriteString("}")
+	return out.Bytes(), nil
 }
 
 func (store Store) jsonFromTreeBranch(branch sops.TreeBranch) ([]byte, error) {
