@@ -426,6 +426,34 @@ func TestCommentInlineNested(t *testing.T) {
 	assert.Equal(t, COMMENT_INLINE_NESTED, bytes)
 }
 
+// Comments must stay in the same list or map in encrypted files, since their path is needed to decrypt them.
+// https://github.com/getsops/sops/issues/811
+func TestEncryptedCommentAfterCollection(t *testing.T) {
+	for _, in := range []string{
+		"a:\n  b: [x, y]\n  # comment\nc: 1\n",
+		"a:\n  b: {x: [y]}\n  # comment\nc: 1\n",
+		"a:\n  b:\n    - x\n  # comment\n\nc: 1\n",
+		"a:\n  b:\n    c: [x]\n    # comment 1\n  # comment 2\n",
+	} {
+		branches, err := (&Store{}).LoadPlainFile([]byte(in))
+		assert.Nil(t, err)
+		bytes, err := (&Store{}).EmitEncryptedFile(sops.Tree{Branches: branches})
+		assert.Nil(t, err)
+		encrypted, err := (&Store{}).LoadPlainFile(bytes)
+		assert.Nil(t, err)
+		// The last item is the metadata
+		assert.Equal(t, branches[0], encrypted[0][:len(encrypted[0])-1], in)
+	}
+}
+
+func TestCommentAfterCollectionInSequence(t *testing.T) {
+	branches, err := (&Store{}).LoadPlainFile([]byte("a:\n  - {x: y}\n  # comment\nb: {}\n"))
+	assert.Nil(t, err)
+	bytes, err := (&Store{}).EmitPlainFile(branches)
+	assert.Nil(t, err)
+	assert.Equal(t, "a:\n    - x: \"y\"\n      # comment\nb: {}\n", string(bytes))
+}
+
 func TestIndent1(t *testing.T) {
 	// First iteration: load and store
 	branches, err := (&Store{}).LoadPlainFile(INDENT_1_IN)
