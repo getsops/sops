@@ -35,10 +35,33 @@ func (err *getDataKeyError) successfulKeyGroups() int {
 	return n
 }
 
+// usesShamir reports whether the data key is split between key groups. The
+// Shamir threshold only applies if there is more than one key group.
+func (err *getDataKeyError) usesShamir() bool {
+	return len(err.GroupResults) > 1
+}
+
 func (err *getDataKeyError) Error() string {
-	return fmt.Sprintf("Error getting data key: %d successful groups "+
-		"required, got %d", err.RequiredSuccessfulKeyGroups,
-		err.successfulKeyGroups())
+	required := 1
+	if err.usesShamir() {
+		required = err.RequiredSuccessfulKeyGroups
+	}
+	msg := fmt.Sprintf("Error getting data key: %d successful groups "+
+		"required, got %d", required, err.successfulKeyGroups())
+	var groupErrs []string
+	for i, res := range err.GroupResults {
+		if res != nil {
+			groupErr := decryptGroupError{
+				err:       res,
+				groupName: fmt.Sprintf("%d", i),
+			}
+			groupErrs = append(groupErrs, groupErr.Error())
+		}
+	}
+	if len(groupErrs) > 0 {
+		msg += ": " + strings.Join(groupErrs, "; ")
+	}
+	return msg
 }
 
 func (err *getDataKeyError) UserError() string {
@@ -51,7 +74,7 @@ func (err *getDataKeyError) UserError() string {
 		groupErrs = append(groupErrs, groupErr.UserError())
 	}
 	var trailer string
-	if err.RequiredSuccessfulKeyGroups == 0 {
+	if !err.usesShamir() {
 		trailer = "Recovery failed because no master key was able to decrypt " +
 			"the file. In order for SOPS to recover the file, at least one key " +
 			"has to be successful, but none were."
