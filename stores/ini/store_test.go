@@ -147,6 +147,7 @@ func TestTrailingBackslashRoundTrip(t *testing.T) {
 		"`backtick`\\",
 		`a # b\`,
 		"first\\\nsecond\\",
+		"first\\\nsecond",
 	} {
 		t.Run(value, func(t *testing.T) {
 			branches := sops.TreeBranches{
