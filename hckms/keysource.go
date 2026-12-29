@@ -278,7 +278,7 @@ func (key *MasterKey) createKMSClient(ctx context.Context) (*huaweikms.KmsClient
 	// Get KMS region with endpoint
 	reg, err := kmsregion.SafeValueOf(key.Region)
 	if err != nil {
-		return nil, fmt.Errorf("invalid region %q: %w", key.Region, err)
+		return nil, fmt.Errorf("invalid region %q (for custom/private regions, see https://github.com/huaweicloud/huaweicloud-sdk-go-v3#3322-environment-variable-top): %w", key.Region, err)
 	}
 
 	// Create HTTP client builder
