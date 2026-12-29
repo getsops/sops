@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -14,6 +15,7 @@ import (
 	"github.com/getsops/sops/v3"
 	"github.com/getsops/sops/v3/aes"
 	"github.com/getsops/sops/v3/age"
+	"github.com/getsops/sops/v3/cmd/sops/common"
 	"github.com/getsops/sops/v3/keyservice"
 )
 
@@ -153,7 +155,9 @@ func TestEditDoesNotOverwriteConcurrentChange(t *testing.T) {
 			require.NotEqual(t, before, concurrentBytes)
 
 			editor := filepath.Join(t.TempDir(), "editor.sh")
-			script := "#!/bin/sh\ncp '" + concurrent + "' '" + path + "'\nsed 's/secret: old/secret: new/' \"$1\" > \"$1.tmp\" && mv \"$1.tmp\" \"$1\"\n"
+			// Give the replacement a distinct modification time, so detection does
+			// not depend on the timestamp resolution of the filesystem.
+			script := "#!/bin/sh\ncp '" + concurrent + "' '" + path + "'\ntouch -m -t 200001010000 '" + path + "'\nsed 's/secret: old/secret: new/' \"$1\" > \"$1.tmp\" && mv \"$1.tmp\" \"$1\"\n"
 			require.NoError(t, os.WriteFile(editor, []byte(script), 0700))
 			t.Setenv("SOPS_EDITOR", editor)
 
@@ -187,12 +191,14 @@ func TestRejectChangedFileBeforeWrite(t *testing.T) {
 	path := filepath.Join(dir, "secret.yaml")
 	original := []byte("original ciphertext")
 	require.NoError(t, os.WriteFile(path, original, 0600))
+	loaded, err := common.CaptureFileState(path)
+	require.NoError(t, err)
 
-	require.NoError(t, rejectChangedFile(path, original, []byte("edited ciphertext")))
+	require.NoError(t, rejectChangedFile(loaded, []byte("edited ciphertext")))
 
 	changed := []byte("changed ciphertext")
 	require.NoError(t, os.WriteFile(path, changed, 0600))
-	err := rejectChangedFile(path, original, []byte("edited ciphertext"))
+	err = rejectChangedFile(loaded, []byte("edited ciphertext"))
 	require.Error(t, err)
 	assert.ErrorContains(t, err, "changed while it was being edited")
 
@@ -253,6 +259,10 @@ func TestEditDoesNotOverwriteChangeDuringDecryption(t *testing.T) {
 				KeyServiceClient: keyservice.NewLocalClient(),
 				rewrite: func() {
 					require.NoError(t, os.WriteFile(path, concurrentBytes, 0600))
+					// Give the replacement a distinct modification time, so detection
+					// does not depend on the timestamp resolution of the filesystem.
+					replaced := time.Date(2000, time.January, 1, 0, 0, 0, 0, time.UTC)
+					require.NoError(t, os.Chtimes(path, replaced, replaced))
 				},
 			}
 

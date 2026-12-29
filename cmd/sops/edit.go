@@ -32,11 +32,11 @@ type editOpts struct {
 	DecryptionOrder           []string
 	ShowMasterKeys            bool
 	AcceptUnencryptedComments bool
-	// loadedFile, if non-nil, receives the encrypted file contents as they
-	// were after the file was loaded and before it was decrypted.
-	// The caller can compare them with the file again immediately before
-	// writing the edited result.
-	loadedFile *[]byte
+	// loadedFileState, if non-nil, receives the state of the file as it was
+	// after the file was loaded and before it was decrypted.
+	// The caller can check it again immediately before writing the edited
+	// result.
+	loadedFileState **common.FileState
 }
 
 type editExampleOpts struct {
@@ -90,15 +90,15 @@ func edit(opts editOpts) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Remember the encrypted bytes on disk after the file is loaded and
-	// before it is decrypted, so a change made while sops waits for a key,
-	// or while the editor is open, can be detected before writing.
-	original, err := os.ReadFile(opts.InputPath)
+	// Remember the state of the file on disk after it is loaded and before
+	// it is decrypted, so a change made while sops waits for a key, or while
+	// the editor is open, can be detected before writing.
+	loaded, err := common.CaptureFileState(opts.InputPath)
 	if err != nil {
 		return nil, common.NewExitError(fmt.Sprintf("Could not read input file: %s", err), codes.CouldNotReadInputFile)
 	}
-	if opts.loadedFile != nil {
-		*opts.loadedFile = original
+	if opts.loadedFileState != nil {
+		*opts.loadedFileState = loaded
 	}
 
 	// Decrypt the file
@@ -118,26 +118,27 @@ func edit(opts editOpts) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := rejectChangedFile(opts.InputPath, original, edited); err != nil {
+	if err := rejectChangedFile(loaded, edited); err != nil {
 		return nil, err
 	}
 	return edited, nil
 }
 
-// rejectChangedFile compares the file at path with the bytes read when editing
-// started. If they differ, or the file can no longer be read, the edited result
-// is saved beside the file and an error is returned so the caller does not
-// overwrite the change.
-func rejectChangedFile(path string, original, edited []byte) error {
-	current, err := os.ReadFile(path)
-	if err == nil && bytes.Equal(current, original) {
+// rejectChangedFile checks whether the file has changed since loaded was
+// captured. If it has, or the file can no longer be inspected, the edited
+// result is saved beside the file and an error is returned so the caller does
+// not overwrite the change.
+func rejectChangedFile(loaded *common.FileState, edited []byte) error {
+	changed, err := loaded.Changed()
+	if !changed {
 		return nil
 	}
 
+	path := loaded.Path()
 	saved, saveErr := preserveEditedResult(path, edited)
 	reason := "changed while it was being edited"
 	if err != nil {
-		reason = fmt.Sprintf("could not be re-read after editing (%s)", err)
+		reason = fmt.Sprintf("could not be checked after editing (%s)", err)
 	}
 	if saveErr != nil {
 		return common.NewExitError(fmt.Sprintf("%s %s, and the edited result could not be saved: %s. The file was not overwritten.", path, reason, saveErr), codes.CouldNotWriteOutputFile)
@@ -146,24 +147,24 @@ func rejectChangedFile(path string, original, edited []byte) error {
 }
 
 // preserveEditedResult writes content to a new file in the same directory as
-// path and returns that file's name.
+// path and returns that file's name. The file is created with owner-only
+// permissions, and the extension of path is kept so the format can still be
+// detected.
 func preserveEditedResult(path string, content []byte) (string, error) {
+	// Reserve a unique name, then let the common write helper create the file.
 	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".sops-edit-*"+filepath.Ext(path))
 	if err != nil {
 		return "", err
 	}
 	name := f.Name()
-	if err := f.Chmod(0600); err != nil {
-		f.Close()
-		os.Remove(name)
-		return "", err
-	}
-	if _, err := f.Write(content); err != nil {
-		f.Close()
-		os.Remove(name)
-		return "", err
-	}
 	if err := f.Close(); err != nil {
+		os.Remove(name)
+		return "", err
+	}
+	if err := os.Remove(name); err != nil {
+		return "", err
+	}
+	if err := common.WriteFileOrStdout(name, content, true, common.OutputModeOwnerCreate); err != nil {
 		os.Remove(name)
 		return "", err
 	}
