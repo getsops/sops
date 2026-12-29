@@ -33,9 +33,8 @@ type editOpts struct {
 	ShowMasterKeys            bool
 	AcceptUnencryptedComments bool
 	// loadedFileState, if non-nil, receives the state of the file as it was
-	// after the file was loaded and before it was decrypted.
-	// The caller can check it again immediately before writing the edited
-	// result.
+	// before the file was loaded. The caller checks it once immediately
+	// before writing the edited result.
 	loadedFileState **common.FileState
 }
 
@@ -79,6 +78,11 @@ func editExample(opts editExampleOpts) ([]byte, error) {
 }
 
 func edit(opts editOpts) ([]byte, error) {
+	// Capture the file's state before loading it, so that any change made
+	// while loading, during decryption, or while editing is detected before
+	// writing.
+	loaded, stateErr := common.CaptureFileState(opts.InputPath)
+
 	// Load the file
 	tree, err := common.LoadEncryptedFileWithBugFixes(common.GenericDecryptOpts{
 		Cipher:      opts.Cipher,
@@ -90,12 +94,8 @@ func edit(opts editOpts) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Remember the state of the file on disk after it is loaded and before
-	// it is decrypted, so a change made while sops waits for a key, or while
-	// the editor is open, can be detected before writing.
-	loaded, err := common.CaptureFileState(opts.InputPath)
-	if err != nil {
-		return nil, common.NewExitError(fmt.Sprintf("Could not read input file: %s", err), codes.CouldNotReadInputFile)
+	if stateErr != nil {
+		return nil, common.NewExitError(fmt.Sprintf("Could not read input file: %s", stateErr), codes.CouldNotReadInputFile)
 	}
 	if opts.loadedFileState != nil {
 		*opts.loadedFileState = loaded
@@ -114,14 +114,7 @@ func edit(opts editOpts) ([]byte, error) {
 		return nil, err
 	}
 
-	edited, err := editTree(opts, tree, dataKey)
-	if err != nil {
-		return nil, err
-	}
-	if err := rejectChangedFile(loaded, edited); err != nil {
-		return nil, err
-	}
-	return edited, nil
+	return editTree(opts, tree, dataKey)
 }
 
 // rejectChangedFile checks whether the file has changed since loaded was

@@ -162,14 +162,20 @@ func TestEditDoesNotOverwriteConcurrentChange(t *testing.T) {
 			t.Setenv("SOPS_EDITOR", editor)
 
 			store := testYAMLStore()
-			_, err = edit(editOpts{
-				Cipher:         aes.NewCipher(),
-				InputStore:     store,
-				OutputStore:    store,
-				InputPath:      path,
-				KeyServices:    testKeyServices(),
-				ShowMasterKeys: showMasterKeys,
+			var loaded *common.FileState
+			output, editErr := edit(editOpts{
+				loadedFileState: &loaded,
+				Cipher:          aes.NewCipher(),
+				InputStore:      store,
+				OutputStore:     store,
+				InputPath:       path,
+				KeyServices:     testKeyServices(),
+				ShowMasterKeys:  showMasterKeys,
 			})
+			require.NoError(t, editErr)
+			require.NotNil(t, loaded)
+			// The caller checks for changes once, immediately before writing.
+			err = rejectChangedFile(loaded, output)
 			require.Error(t, err)
 			assert.ErrorContains(t, err, "changed while it was being edited")
 			assert.ErrorContains(t, err, "left unchanged")
@@ -272,14 +278,20 @@ func TestEditDoesNotOverwriteChangeDuringDecryption(t *testing.T) {
 			t.Setenv("SOPS_EDITOR", editor)
 
 			store := testYAMLStore()
-			_, err = edit(editOpts{
-				Cipher:         aes.NewCipher(),
-				InputStore:     store,
-				OutputStore:    store,
-				InputPath:      path,
-				KeyServices:    []keyservice.KeyServiceClient{svc},
-				ShowMasterKeys: showMasterKeys,
+			var loaded *common.FileState
+			output, editErr := edit(editOpts{
+				loadedFileState: &loaded,
+				Cipher:          aes.NewCipher(),
+				InputStore:      store,
+				OutputStore:     store,
+				InputPath:       path,
+				KeyServices:     []keyservice.KeyServiceClient{svc},
+				ShowMasterKeys:  showMasterKeys,
 			})
+			require.NoError(t, editErr)
+			require.NotNil(t, loaded)
+			// The caller checks for changes once, immediately before writing.
+			err = rejectChangedFile(loaded, output)
 			require.Error(t, err)
 			assert.ErrorContains(t, err, "changed while it was being edited")
 			assert.ErrorContains(t, err, "left unchanged")
