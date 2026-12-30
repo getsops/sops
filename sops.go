@@ -37,6 +37,7 @@ ordering.
 package sops // import "github.com/getsops/sops/v3"
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha512"
 	"fmt"
@@ -49,7 +50,6 @@ import (
 	"time"
 
 	"github.com/sirupsen/logrus"
-	"golang.org/x/net/context"
 
 	"github.com/getsops/sops/v3/age"
 	"github.com/getsops/sops/v3/audit"
