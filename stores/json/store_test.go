@@ -699,3 +699,9 @@ func TestEmitMultipleDocuments(t *testing.T) {
 	assert.Equal(t, string(single), string(out))
 	assert.Contains(t, logs.String(), "Only the first of the 2 documents is written")
 }
+
+func TestEmitNonStringKeyReturnsError(t *testing.T) {
+	s := NewStore(&config.JSONStoreConfig{})
+	_, err := s.EmitPlainFile(sops.TreeBranches{{{Key: 123, Value: "v"}}})
+	assert.ErrorContains(t, err, "non-string")
+}

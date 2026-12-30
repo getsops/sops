@@ -219,8 +219,12 @@ func goToSops(value interface{}) (interface{}, error) {
 		keys := val.MapKeys()
 		sortedKeys := make([]mapKey, len(keys))
 		for idx, key := range keys {
+			keyName, ok := key.Interface().(string)
+			if !ok {
+				return nil, fmt.Errorf("cannot serialize map with non-string key %q", key.Interface())
+			}
 			sortedKeys[idx] = mapKey{
-				Name: key.Interface().(string),
+				Name: keyName,
 				Key:  key,
 			}
 		}
