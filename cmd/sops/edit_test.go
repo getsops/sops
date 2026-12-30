@@ -164,3 +164,31 @@ func TestEditDoesNotOverwriteConcurrentChange(t *testing.T) {
 	require.Len(t, matches, 1)
 	assert.Equal(t, "secret: new\n", decryptTestFile(t, matches[0]))
 }
+
+func TestRejectChangedFileBeforeWrite(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "secret.yaml")
+	original := []byte("original ciphertext")
+	require.NoError(t, os.WriteFile(path, original, 0600))
+	loaded, err := common.CaptureFileState(path)
+	require.NoError(t, err)
+
+	require.NoError(t, rejectChangedFile(loaded, []byte("edited ciphertext")))
+
+	changed := []byte("changed ciphertext")
+	require.NoError(t, os.WriteFile(path, changed, 0600))
+	err = rejectChangedFile(loaded, []byte("edited ciphertext"))
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "changed while it was being edited")
+
+	after, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, changed, after)
+
+	matches, err := filepath.Glob(filepath.Join(dir, "secret.yaml.sops-edit-*"))
+	require.NoError(t, err)
+	require.Len(t, matches, 1)
+	saved, err := os.ReadFile(matches[0])
+	require.NoError(t, err)
+	assert.Equal(t, []byte("edited ciphertext"), saved)
+}

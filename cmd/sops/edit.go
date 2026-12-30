@@ -154,9 +154,6 @@ func preserveEditedResult(path string, content []byte) (string, error) {
 		os.Remove(name)
 		return "", err
 	}
-	if err := os.Remove(name); err != nil {
-		return "", err
-	}
 	if err := common.WriteFileOrStdout(name, content, false, common.OutputModeOwnerAlways); err != nil {
 		os.Remove(name)
 		return "", err
