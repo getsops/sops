@@ -170,6 +170,111 @@ func (branch TreeBranch) Equals(other TreeBranch) bool {
 	return equals(branch, other)
 }
 
+// PointerToken represents a single unescaped reference token from an RFC 6901
+// JSON Pointer. Depending on the container it indexes, it resolves to either a
+// map key (Key) or a list index (Index when HasIndex is true, or array append
+// when IsAppend is true).
+type PointerToken struct {
+	Key      string
+	Index    int
+	HasIndex bool
+	IsAppend bool
+}
+
+// ParseJSONPointer parses an RFC 6901 JSON Pointer into path tokens. An empty
+// string returns an empty slice, referring to the root document.
+func ParseJSONPointer(pointer string) ([]interface{}, error) {
+	if pointer == "" {
+		return nil, nil
+	}
+	if !strings.HasPrefix(pointer, "/") {
+		return nil, fmt.Errorf("invalid JSON pointer %q: must be empty or start with '/'", pointer)
+	}
+	rawTokens := strings.Split(pointer[1:], "/")
+	path := make([]interface{}, 0, len(rawTokens))
+	for _, raw := range rawTokens {
+		key, err := unescapeJSONPointerToken(raw)
+		if err != nil {
+			return nil, err
+		}
+		tok := PointerToken{Key: key}
+		if key == "-" {
+			tok.IsAppend = true
+		} else if idx, ok := parseRFC6901ArrayIndex(key); ok {
+			tok.Index = idx
+			tok.HasIndex = true
+		}
+		path = append(path, tok)
+	}
+	return path, nil
+}
+
+func unescapeJSONPointerToken(token string) (string, error) {
+	if !strings.ContainsRune(token, '~') {
+		return token, nil
+	}
+	var b strings.Builder
+	b.Grow(len(token))
+	for i := 0; i < len(token); i++ {
+		if token[i] != '~' {
+			b.WriteByte(token[i])
+			continue
+		}
+		if i+1 >= len(token) {
+			return "", fmt.Errorf("invalid escape sequence in JSON pointer token %q", token)
+		}
+		switch token[i+1] {
+		case '0':
+			b.WriteByte('~')
+		case '1':
+			b.WriteByte('/')
+		default:
+			return "", fmt.Errorf("invalid escape sequence \"~%c\" in JSON pointer token %q", token[i+1], token)
+		}
+		i++
+	}
+	return b.String(), nil
+}
+
+// parseRFC6901ArrayIndex parses an array index per RFC 6901 Section 4:
+// either "0" or a non-zero digit followed by digits, with no leading zeros.
+func parseRFC6901ArrayIndex(token string) (int, bool) {
+	if token == "0" {
+		return 0, true
+	}
+	if len(token) == 0 || token[0] < '1' || token[0] > '9' {
+		return 0, false
+	}
+	for i := 1; i < len(token); i++ {
+		if token[i] < '0' || token[i] > '9' {
+			return 0, false
+		}
+	}
+	idx, err := strconv.Atoi(token)
+	if err != nil {
+		return 0, false
+	}
+	return idx, true
+}
+
+func pathKey(component interface{}) interface{} {
+	if tok, ok := component.(PointerToken); ok {
+		return tok.Key
+	}
+	return component
+}
+
+func pathListIndex(component interface{}) (int, bool) {
+	switch v := component.(type) {
+	case int:
+		return v, true
+	case PointerToken:
+		return v.Index, v.HasIndex
+	default:
+		return 0, false
+	}
+}
+
 func valueFromPathAndLeaf(path []interface{}, leaf interface{}) interface{} {
 	switch component := path[0].(type) {
 	case int:
@@ -180,6 +285,21 @@ func valueFromPathAndLeaf(path []interface{}, leaf interface{}) interface{} {
 		}
 		return []interface{}{
 			valueFromPathAndLeaf(path[1:], leaf),
+		}
+	case PointerToken:
+		if len(path) == 1 {
+			return TreeBranch{
+				TreeItem{
+					Key:   component.Key,
+					Value: leaf,
+				},
+			}
+		}
+		return TreeBranch{
+			TreeItem{
+				Key:   component.Key,
+				Value: valueFromPathAndLeaf(path[1:], leaf),
+			},
 		}
 	default:
 		if len(path) == 1 {
@@ -223,8 +343,9 @@ func set(branch interface{}, path []interface{}, value interface{}) (interface{}
 	}
 	switch branch := branch.(type) {
 	case TreeBranch:
+		key := pathKey(path[0])
 		for i, item := range branch {
-			if item.Key == path[0] {
+			if item.Key == key {
 				if len(path) == 1 {
 					changed := !equals(item.Value, value)
 					branch[i].Value = value
@@ -245,9 +366,16 @@ func set(branch interface{}, path []interface{}, value interface{}) (interface{}
 		}
 		return append(branch, newBranch[0]), true, nil
 	case []interface{}:
-		index, ok := path[0].(int)
+		if tok, ok := path[0].(PointerToken); ok && tok.IsAppend {
+			if len(path) == 1 {
+				return append(branch, value), true, nil
+			}
+			return append(branch, valueFromPathAndLeaf(path[1:], value)), true, nil
+		}
+		index, ok := pathListIndex(path[0])
 		if !ok {
-			return branch, false, fmt.Errorf("Unsupported index type: %T for list, expected an integer index, got %q", path[0], path[0])
+			raw := pathKey(path[0])
+			return branch, false, fmt.Errorf("Unsupported index type: %T for list, expected an integer index, got %q", raw, raw)
 		}
 		position := indexInSlice(branch, index)
 		if len(path) == 1 {
@@ -296,8 +424,9 @@ func (branch TreeBranch) SetChecked(path []interface{}, value interface{}) (Tree
 func unset(branch interface{}, path []interface{}) (interface{}, error) {
 	switch branch := branch.(type) {
 	case TreeBranch:
+		key := pathKey(path[0])
 		for i, item := range branch {
-			if item.Key == path[0] {
+			if item.Key == key {
 				if len(path) == 1 {
 					branch = slices.Delete(branch, i, i+1)
 				} else {
@@ -310,15 +439,16 @@ func unset(branch interface{}, path []interface{}) (interface{}, error) {
 				return branch, nil
 			}
 		}
-		return nil, &SopsKeyNotFound{Msg: "Key not found: %s", Key: path[0]}
+		return nil, &SopsKeyNotFound{Msg: "Key not found: %s", Key: key}
 	case []interface{}:
-		position, ok := path[0].(int)
+		index, ok := pathListIndex(path[0])
 		if !ok {
-			return nil, fmt.Errorf("Unsupported index type: %T for list, expected an integer index, got %q", path[0], path[0])
+			raw := pathKey(path[0])
+			return nil, fmt.Errorf("Unsupported index type: %T for list, expected an integer index, got %q", raw, raw)
 		}
-		position = indexInSlice(branch, position)
+		position := indexInSlice(branch, index)
 		if position >= len(branch) {
-			return nil, &SopsKeyNotFound{Msg: "Index %d out of bounds", Key: path[0]}
+			return nil, &SopsKeyNotFound{Msg: "Index %d out of bounds", Key: index}
 		}
 		if len(path) == 1 {
 			branch = slices.Delete(branch, position, position+1)
@@ -331,7 +461,7 @@ func unset(branch interface{}, path []interface{}) (interface{}, error) {
 		}
 		return branch, nil
 	default:
-		return nil, fmt.Errorf("Unsupported type: %T for item '%s'", branch, path[0])
+		return nil, fmt.Errorf("Unsupported type: %T for item '%s'", branch, pathKey(path[0]))
 	}
 }
 
@@ -360,6 +490,15 @@ func (branch TreeBranch) Truncate(path []interface{}) (interface{}, error) {
 	log.WithField("path", path).Info("Truncating tree")
 	var current interface{} = branch
 	for _, component := range path {
+		if tok, ok := component.(PointerToken); ok {
+			if _, isMap := current.(TreeBranch); isMap {
+				component = tok.Key
+			} else if current != nil && tok.HasIndex && reflect.ValueOf(current).Kind() == reflect.Slice {
+				component = tok.Index
+			} else {
+				component = tok.Key
+			}
+		}
 		switch component := component.(type) {
 		case string:
 			currentBranch, ok := current.(TreeBranch)

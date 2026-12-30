@@ -2501,6 +2501,9 @@ func outputStore(context *cli.Context, path string) (common.Store, error) {
 }
 
 func parseTreePath(arg string) ([]interface{}, error) {
+	if strings.HasPrefix(arg, "/") {
+		return sops.ParseJSONPointer(arg)
+	}
 	var path []interface{}
 	components := strings.Split(arg, "[")
 	for _, component := range components {
@@ -2700,14 +2703,25 @@ func jsonValueToTreeInsertableValue(jsonValue string) (interface{}, error) {
 }
 
 func extractSetArguments(set string) (path []interface{}, valueToInsert interface{}, err error) {
-	// Set is a string with the format "python-dict-index json-value"
-	// Since python-dict-index has to end with ], we split at "] " to get the two parts
-	pathValuePair := strings.SplitAfterN(set, "] ", 2)
-	if len(pathValuePair) < 2 {
-		return nil, nil, common.NewExitError("Invalid --set format", codes.ErrorInvalidSetFormat)
+	var fullPath, jsonValue string
+	if strings.HasPrefix(set, "/") {
+		// JSON Pointer format: "<json-pointer> <json-value>"
+		parts := strings.SplitN(set, " ", 2)
+		if len(parts) < 2 {
+			return nil, nil, common.NewExitError("Invalid --set format", codes.ErrorInvalidSetFormat)
+		}
+		fullPath = parts[0]
+		jsonValue = parts[1]
+	} else {
+		// Set is a string with the format "python-dict-index json-value"
+		// Since python-dict-index has to end with ], we split at "] " to get the two parts
+		pathValuePair := strings.SplitAfterN(set, "] ", 2)
+		if len(pathValuePair) < 2 {
+			return nil, nil, common.NewExitError("Invalid --set format", codes.ErrorInvalidSetFormat)
+		}
+		fullPath = strings.TrimRight(pathValuePair[0], " ")
+		jsonValue = pathValuePair[1]
 	}
-	fullPath := strings.TrimRight(pathValuePair[0], " ")
-	jsonValue := pathValuePair[1]
 	valueToInsert, err = jsonValueToTreeInsertableValue(jsonValue)
 	if err != nil {
 		// All errors returned by jsonValueToTreeInsertableValue are created by common.NewExitError(),

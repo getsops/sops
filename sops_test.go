@@ -1869,3 +1869,146 @@ func TestKeyServicesContextPropagation(t *testing.T) {
 		assert.Equal(t, ctxValue, client.encryptCtx.Value(ctxKey{}))
 	})
 }
+
+func TestParseJSONPointer(t *testing.T) {
+	path, err := ParseJSONPointer("")
+	require.NoError(t, err)
+	assert.Empty(t, path)
+
+	path, err = ParseJSONPointer("/")
+	require.NoError(t, err)
+	assert.Equal(t, []interface{}{PointerToken{Key: ""}}, path)
+
+	path, err = ParseJSONPointer("/a~1b/m~0n/~01/0/01/-")
+	require.NoError(t, err)
+	assert.Equal(t, []interface{}{
+		PointerToken{Key: "a/b"},
+		PointerToken{Key: "m~n"},
+		PointerToken{Key: "~1"},
+		PointerToken{Key: "0", Index: 0, HasIndex: true},
+		PointerToken{Key: "01"},
+		PointerToken{Key: "-", IsAppend: true},
+	}, path)
+
+	for _, invalid := range []string{"foo", "/~2", "/~", "/a/~"} {
+		path, err := ParseJSONPointer(invalid)
+		assert.Error(t, err, invalid)
+		assert.Nil(t, path, invalid)
+	}
+}
+
+func TestJSONPointerTreeOperations(t *testing.T) {
+	newBranch := func() TreeBranch {
+		return TreeBranch{
+			TreeItem{Key: "key1", Value: []interface{}{
+				Comment{Value: "comment"},
+				4,
+				TreeBranch{TreeItem{Key: "sub", Value: "old"}},
+			}},
+			TreeItem{Key: "a/b", Value: TreeBranch{
+				TreeItem{Key: "m~n", Value: "tilde"},
+				TreeItem{Key: "0", Value: "zero-key"},
+				TreeItem{Key: "-", Value: "dash-key"},
+			}},
+			TreeItem{Key: "", Value: "empty-key"},
+		}
+	}
+
+	t.Run("SetChecked", func(t *testing.T) {
+		p, err := ParseJSONPointer("/key1/0")
+		require.NoError(t, err)
+		b, changed, err := newBranch().SetChecked(p, 5)
+		require.NoError(t, err)
+		assert.True(t, changed)
+		assert.Equal(t, 5, b[0].Value.([]interface{})[1])
+
+		// Append with '-'
+		p, err = ParseJSONPointer("/key1/-")
+		require.NoError(t, err)
+		b, changed, err = newBranch().SetChecked(p, "appended")
+		require.NoError(t, err)
+		assert.True(t, changed)
+		list := b[0].Value.([]interface{})
+		assert.Equal(t, "appended", list[len(list)-1])
+
+		// Escaped keys and map keys named "0" or "-"
+		p, err = ParseJSONPointer("/a~1b/m~0n")
+		require.NoError(t, err)
+		b, changed, err = newBranch().SetChecked(p, "updated")
+		require.NoError(t, err)
+		assert.True(t, changed)
+		assert.Equal(t, "updated", b[1].Value.(TreeBranch)[0].Value)
+
+		p, err = ParseJSONPointer("/a~1b/0")
+		require.NoError(t, err)
+		b, changed, err = newBranch().SetChecked(p, "new-zero")
+		require.NoError(t, err)
+		assert.True(t, changed)
+		assert.Equal(t, "new-zero", b[1].Value.(TreeBranch)[1].Value)
+
+		p, err = ParseJSONPointer("/a~1b/-")
+		require.NoError(t, err)
+		b, changed, err = newBranch().SetChecked(p, "new-dash")
+		require.NoError(t, err)
+		assert.True(t, changed)
+		assert.Equal(t, "new-dash", b[1].Value.(TreeBranch)[2].Value)
+
+		// Leading zero is not a valid RFC 6901 array index
+		p, err = ParseJSONPointer("/key1/01")
+		require.NoError(t, err)
+		_, _, err = newBranch().SetChecked(p, "bad")
+		assert.ErrorContains(t, err, `expected an integer index, got "01"`)
+	})
+
+	t.Run("Truncate", func(t *testing.T) {
+		for _, tc := range []struct {
+			pointer  string
+			expected interface{}
+		}{
+			{"", newBranch()},
+			{"/", "empty-key"},
+			{"/key1/1/sub", "old"},
+			{"/a~1b/m~0n", "tilde"},
+			{"/a~1b/0", "zero-key"},
+			{"/a~1b/-", "dash-key"},
+		} {
+			p, err := ParseJSONPointer(tc.pointer)
+			require.NoError(t, err, tc.pointer)
+			got, err := newBranch().Truncate(p)
+			require.NoError(t, err, tc.pointer)
+			assert.Equal(t, tc.expected, got, tc.pointer)
+		}
+
+		p, err := ParseJSONPointer("/key1/-")
+		require.NoError(t, err)
+		_, err = newBranch().Truncate(p)
+		assert.Error(t, err)
+	})
+
+	t.Run("Unset", func(t *testing.T) {
+		p, err := ParseJSONPointer("/a~1b/m~0n")
+		require.NoError(t, err)
+		b, err := newBranch().Unset(p)
+		require.NoError(t, err)
+		assert.Len(t, b[1].Value.(TreeBranch), 2)
+
+		p, err = ParseJSONPointer("/key1/0")
+		require.NoError(t, err)
+		b, err = newBranch().Unset(p)
+		require.NoError(t, err)
+		assert.Len(t, b[0].Value.([]interface{}), 2)
+
+		p, err = ParseJSONPointer("/key1/99")
+		require.NoError(t, err)
+		_, err = newBranch().Unset(p)
+		require.Error(t, err)
+		keyNotFound, ok := err.(*SopsKeyNotFound)
+		require.True(t, ok)
+		assert.Equal(t, 99, keyNotFound.Key)
+
+		p, err = ParseJSONPointer("/key1/-")
+		require.NoError(t, err)
+		_, err = newBranch().Unset(p)
+		assert.ErrorContains(t, err, `expected an integer index, got "-"`)
+	})
+}
