@@ -35,23 +35,51 @@ func (err *getDataKeyError) successfulKeyGroups() int {
 	return n
 }
 
+// usesShamir reports whether the data key is split between key groups. The
+// Shamir threshold only applies if there is more than one key group.
+func (err *getDataKeyError) usesShamir() bool {
+	return len(err.GroupResults) > 1
+}
+
+// failedGroups returns the errors of the key groups that could not be
+// decrypted.
+func (err *getDataKeyError) failedGroups() []*decryptGroupError {
+	var groupErrs []*decryptGroupError
+	for i, res := range err.GroupResults {
+		if res != nil {
+			groupErrs = append(groupErrs, &decryptGroupError{
+				err:       res,
+				groupName: fmt.Sprintf("%d", i),
+			})
+		}
+	}
+	return groupErrs
+}
+
 func (err *getDataKeyError) Error() string {
-	return fmt.Sprintf("Error getting data key: %d successful groups "+
-		"required, got %d", err.RequiredSuccessfulKeyGroups,
-		err.successfulKeyGroups())
+	required := 1
+	if err.usesShamir() {
+		required = err.RequiredSuccessfulKeyGroups
+	}
+	msg := fmt.Sprintf("Error getting data key: %d successful groups "+
+		"required, got %d", required, err.successfulKeyGroups())
+	var groupErrs []string
+	for _, groupErr := range err.failedGroups() {
+		groupErrs = append(groupErrs, groupErr.Error())
+	}
+	if len(groupErrs) > 0 {
+		msg += ": " + strings.Join(groupErrs, "; ")
+	}
+	return msg
 }
 
 func (err *getDataKeyError) UserError() string {
 	var groupErrs []string
-	for i, res := range err.GroupResults {
-		groupErr := decryptGroupError{
-			err:       res,
-			groupName: fmt.Sprintf("%d", i),
-		}
+	for _, groupErr := range err.failedGroups() {
 		groupErrs = append(groupErrs, groupErr.UserError())
 	}
 	var trailer string
-	if err.RequiredSuccessfulKeyGroups == 0 {
+	if !err.usesShamir() {
 		trailer = "Recovery failed because no master key was able to decrypt " +
 			"the file. In order for SOPS to recover the file, at least one key " +
 			"has to be successful, but none were."
