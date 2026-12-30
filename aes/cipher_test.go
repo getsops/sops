@@ -256,6 +256,26 @@ func TestReencryptNonDefaultNonceSize(t *testing.T) {
 	}
 }
 
+func TestParse(t *testing.T) {
+	value, err := parse("ENC[AES256_GCM,data:YQ==,iv:Yg==,tag:Yw==,type:str]")
+	assert.NoError(t, err)
+	assert.Equal(t, &encryptedValue{data: []byte("a"), iv: []byte("b"), tag: []byte("c"), datatype: "str"}, value)
+
+	for _, value := range []string{
+		"foo",
+		"ENC[AES256_GCM,data:YQ==,iv:Yg==,tag:Yw==,type:str",
+		"ENC[AES256_GCM,data:YQ==,iv:Yg==,tag:Yw==,type:]",
+		"ENC[AES256_GCM,data:,iv:Yg==,tag:Yw==,type:str]",
+		"ENC[AES256_GCM,data:YQ==,tag:Yw==,iv:Yg==,type:str]",
+		"ENC[AES256_GCM,data:YQ==,iv:Yg==,type:str]",
+		"ENC[AES256_GCM,data:YQ\n==,iv:Yg==,tag:Yw==,type:str]",
+		" ENC[AES256_GCM,data:YQ==,iv:Yg==,tag:Yw==,type:str]",
+	} {
+		_, err := parse(value)
+		assert.ErrorContains(t, err, "does not match sops' data format", value)
+	}
+}
+
 func TestDecryptParseErrorDoesNotStash(t *testing.T) {
 	key := []byte(strings.Repeat("f", 32))
 
