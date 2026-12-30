@@ -6,7 +6,9 @@ import (
 	"time"
 
 	"github.com/getsops/sops/v3"
+	"github.com/getsops/sops/v3/age"
 	"github.com/stretchr/testify/assert"
+	"gopkg.in/ini.v1"
 )
 
 func TestDecodeIni(t *testing.T) {
@@ -136,6 +138,80 @@ func TestEmptyValuesRoundTrip(t *testing.T) {
 	decoded, err := store.treeBranchesFromIni(encoded)
 	assert.NoError(t, err)
 	assert.Equal(t, branches, decoded)
+}
+
+// testMetadata has a key, since files without one cannot be loaded.
+var testMetadata = sops.Metadata{
+	KeyGroups: []sops.KeyGroup{{&age.MasterKey{Recipient: "recipient", EncryptedKey: "key"}}},
+}
+
+func TestTrailingCommentsRoundTrip(t *testing.T) {
+	keys := sops.TreeBranch{{Key: "a", Value: "1"}}
+	comment := sops.TreeItem{Key: sops.Comment{Value: "b = 2"}}
+	end := sops.TreeItem{Key: sops.Comment{Value: "end"}}
+	for input, branch := range map[string]sops.TreeBranch{
+		"[s]\na = 1\n; b = 2\n; end\n": {{Key: "DEFAULT", Value: sops.TreeBranch(nil)}, {Key: "s", Value: keys}, comment, end},
+		"a = 1\n; end\n":               {{Key: "DEFAULT", Value: keys}, end},
+		"; end\n":                      {{Key: "DEFAULT", Value: sops.TreeBranch(nil)}, end},
+	} {
+		t.Run(input, func(t *testing.T) {
+			store := new(Store)
+			branches, err := store.LoadPlainFile([]byte(input))
+			assert.NoError(t, err)
+			assert.Equal(t, sops.TreeBranches{branch}, branches)
+
+			encoded, err := store.EmitPlainFile(branches)
+			assert.NoError(t, err)
+			assert.Equal(t, input, string(encoded))
+
+			// The metadata section follows the comments in an encrypted file.
+			encrypted, err := store.EmitEncryptedFile(sops.Tree{Branches: branches, Metadata: testMetadata})
+			assert.NoError(t, err)
+			tree, err := store.LoadEncryptedFile(encrypted)
+			assert.NoError(t, err)
+			assert.Equal(t, sops.TreeBranches{branch}, tree.Branches)
+		})
+	}
+}
+
+func TestCommentsAboveSections(t *testing.T) {
+	store := new(Store)
+	above := sops.TreeItem{Key: sops.Comment{Value: "above"}}
+	section := sops.TreeItem{Key: "s", Value: sops.TreeBranch{
+		{Key: sops.Comment{Value: "inside"}},
+		{Key: "a", Value: "1"},
+	}}
+	branches := sops.TreeBranches{{above, section}}
+
+	plain, err := store.EmitPlainFile(branches)
+	assert.NoError(t, err)
+	assert.Equal(t, "; above\n; inside\n[s]\na = 1\n", string(plain))
+
+	// The path of an encrypted comment is authenticated, so it must stay outside of the section.
+	encrypted, err := store.EmitEncryptedFile(sops.Tree{Branches: branches, Metadata: testMetadata})
+	assert.NoError(t, err)
+	tree, err := store.LoadEncryptedFile(encrypted)
+	assert.NoError(t, err)
+	assert.Equal(t, sops.TreeBranches{{{Key: "DEFAULT", Value: sops.TreeBranch(nil)}, section, above}}, tree.Branches)
+}
+
+func TestMultiLineCommentsOnWindows(t *testing.T) {
+	lineBreak := ini.LineBreak
+	ini.LineBreak = "\r\n"
+	t.Cleanup(func() { ini.LineBreak = lineBreak })
+
+	store := new(Store)
+	branches, err := store.LoadPlainFile([]byte("; one\n;\n; two\n[s]\n"))
+	assert.NoError(t, err)
+	assert.Equal(t, sops.TreeBranch{
+		{Key: sops.Comment{Value: "one"}},
+		{Key: sops.Comment{Value: ""}},
+		{Key: sops.Comment{Value: "two"}},
+	}, branches[0][1].Value)
+
+	encoded, err := store.EmitPlainFile(branches)
+	assert.NoError(t, err)
+	assert.Equal(t, "; one\r\n; \r\n; two\r\n[s]\r\n", string(encoded))
 }
 
 func TestEncodeSimpleIni(t *testing.T) {
