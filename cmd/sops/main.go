@@ -86,7 +86,7 @@ func warnMoreThanOnePositionalArgument(c *cli.Context) {
 func warnGlobalFlagsShadowedBySubcommand(c *cli.Context) {
 	for _, flag := range c.Command.Flags {
 		name := strings.TrimSpace(strings.SplitN(flag.GetName(), ",", 2)[0])
-		if name == "verbose" {
+		if name == "verbose" || name == "mac-only-encrypted" {
 			continue
 		}
 		if c.GlobalIsSet(name) && !c.IsSet(name) {
@@ -131,6 +131,36 @@ func main() {
 		cli.BoolTFlag{
 			Name:  "accept-unencrypted-comments",
 			Usage: "Whether to accept unencrypted comments in SOPS encrypted files. Unencrypted comments should only be present if the file was edited after encryption, or when encrypted was performed by a legacy SOPS (2.x or 1.x) version. (defeault: true. set to false to disable)",
+		},
+	}
+	encryptionFlags := []cli.Flag{
+		cli.StringFlag{
+			Name:  "unencrypted-suffix",
+			Usage: "override the unencrypted key suffix.",
+		},
+		cli.StringFlag{
+			Name:  "encrypted-suffix",
+			Usage: "override the encrypted key suffix. When empty, all keys will be encrypted, unless otherwise marked with unencrypted-suffix.",
+		},
+		cli.StringFlag{
+			Name:  "unencrypted-regex",
+			Usage: "set the unencrypted key regex. When specified, only keys matching the regex will be left unencrypted.",
+		},
+		cli.StringFlag{
+			Name:  "encrypted-regex",
+			Usage: "set the encrypted key regex. When specified, only keys matching the regex will be encrypted.",
+		},
+		cli.StringFlag{
+			Name:  "unencrypted-comment-regex",
+			Usage: "set the unencrypted comment suffix. When specified, only keys that have comment matching the regex will be left unencrypted.",
+		},
+		cli.StringFlag{
+			Name:  "encrypted-comment-regex",
+			Usage: "set the encrypted comment suffix. When specified, only keys that have comment matching the regex will be encrypted.",
+		},
+		cli.BoolFlag{
+			Name:  "mac-only-encrypted",
+			Usage: "compute MAC only over values which end up encrypted",
 		},
 	}
 	outputMode := cli.StringFlag{
@@ -1047,30 +1077,6 @@ func main() {
 					Usage: "currently json, yaml, dotenv, ini and binary are supported. If not set, sops will use the input file's extension to determine the output format",
 				},
 				cli.StringFlag{
-					Name:  "unencrypted-suffix",
-					Usage: "override the unencrypted key suffix.",
-				},
-				cli.StringFlag{
-					Name:  "encrypted-suffix",
-					Usage: "override the encrypted key suffix. When empty, all keys will be encrypted, unless otherwise marked with unencrypted-suffix.",
-				},
-				cli.StringFlag{
-					Name:  "unencrypted-regex",
-					Usage: "set the unencrypted key regex. When specified, only keys matching the regex will be left unencrypted.",
-				},
-				cli.StringFlag{
-					Name:  "encrypted-regex",
-					Usage: "set the encrypted key regex. When specified, only keys matching the regex will be encrypted.",
-				},
-				cli.StringFlag{
-					Name:  "unencrypted-comment-regex",
-					Usage: "set the unencrypted comment suffix. When specified, only keys that have comment matching the regex will be left unencrypted.",
-				},
-				cli.StringFlag{
-					Name:  "encrypted-comment-regex",
-					Usage: "set the encrypted comment suffix. When specified, only keys that have comment matching the regex will be encrypted.",
-				},
-				cli.StringFlag{
 					Name:  "encryption-context",
 					Usage: "comma separated list of KMS encryption context key:value pairs",
 				},
@@ -1082,7 +1088,7 @@ func main() {
 					Name:  "filename-override",
 					Usage: "Use this filename instead of the provided argument for loading configuration, and for determining input type and output type. Required when reading from stdin.",
 				},
-			}, keyserviceFlags, outputFileFlags),
+			}, keyserviceFlags, encryptionFlags, outputFileFlags),
 			Action: func(c *cli.Context) error {
 				warnGlobalFlagsShadowedBySubcommand(c)
 				if c.GlobalBool("verbose") {
@@ -1387,22 +1393,6 @@ func main() {
 					Usage: "currently json, yaml, dotenv, ini and binary are supported. If not set, sops will use the input file's extension to determine the output format",
 				},
 				cli.StringFlag{
-					Name:  "unencrypted-suffix",
-					Usage: "override the unencrypted key suffix.",
-				},
-				cli.StringFlag{
-					Name:  "encrypted-suffix",
-					Usage: "override the encrypted key suffix. When empty, all keys will be encrypted, unless otherwise marked with unencrypted-suffix.",
-				},
-				cli.StringFlag{
-					Name:  "unencrypted-regex",
-					Usage: "set the unencrypted key regex. When specified, only keys matching the regex will be left unencrypted.",
-				},
-				cli.StringFlag{
-					Name:  "encrypted-regex",
-					Usage: "set the encrypted key regex. When specified, only keys matching the regex will be encrypted.",
-				},
-				cli.StringFlag{
 					Name:  "encryption-context",
 					Usage: "comma separated list of KMS encryption context key:value pairs",
 				},
@@ -1424,7 +1414,7 @@ func main() {
 					EnvVar: "SOPS_DECRYPTION_ORDER",
 				},
 				outputMode,
-			}, keyserviceFlags, acceptUnencryptedCommentsFlags),
+			}, keyserviceFlags, encryptionFlags, acceptUnencryptedCommentsFlags),
 			Action: func(c *cli.Context) error {
 				warnGlobalFlagsShadowedBySubcommand(c)
 				if c.GlobalBool("verbose") {
@@ -1877,34 +1867,6 @@ func main() {
 			Name:  "ignore-mac",
 			Usage: "ignore Message Authentication Code during decryption",
 		},
-		cli.BoolFlag{
-			Name:  "mac-only-encrypted",
-			Usage: "compute MAC only over values which end up encrypted",
-		},
-		cli.StringFlag{
-			Name:  "unencrypted-suffix",
-			Usage: "override the unencrypted key suffix.",
-		},
-		cli.StringFlag{
-			Name:  "encrypted-suffix",
-			Usage: "override the encrypted key suffix. When empty, all keys will be encrypted, unless otherwise marked with unencrypted-suffix.",
-		},
-		cli.StringFlag{
-			Name:  "unencrypted-regex",
-			Usage: "set the unencrypted key regex. When specified, only keys matching the regex will be left unencrypted.",
-		},
-		cli.StringFlag{
-			Name:  "encrypted-regex",
-			Usage: "set the encrypted key regex. When specified, only keys matching the regex will be encrypted.",
-		},
-		cli.StringFlag{
-			Name:  "unencrypted-comment-regex",
-			Usage: "set the unencrypted comment suffix. When specified, only keys that have comment matching the regex will be left unencrypted.",
-		},
-		cli.StringFlag{
-			Name:  "encrypted-comment-regex",
-			Usage: "set the encrypted comment suffix. When specified, only keys that have comment matching the regex will be encrypted.",
-		},
 		cli.StringFlag{
 			Name:   "config",
 			Usage:  "path to sops' config file. If set, sops will not search for the config file recursively.",
@@ -1943,7 +1905,7 @@ func main() {
 			Usage:  "comma separated list of decryption key types",
 			EnvVar: "SOPS_DECRYPTION_ORDER",
 		},
-	}, keyserviceFlags, acceptUnencryptedCommentsFlags, outputFileFlags)
+	}, keyserviceFlags, encryptionFlags, acceptUnencryptedCommentsFlags, outputFileFlags)
 
 	app.Action = func(c *cli.Context) error {
 		isDecryptMode := c.Bool("decrypt")
@@ -2181,7 +2143,7 @@ func getEncryptConfig(c *cli.Context, fileName string, inputStore common.Store, 
 	unencryptedRegex := c.String("unencrypted-regex")
 	encryptedCommentRegex := c.String("encrypted-comment-regex")
 	unencryptedCommentRegex := c.String("unencrypted-comment-regex")
-	macOnlyEncrypted := c.GlobalBool("mac-only-encrypted")
+	macOnlyEncrypted := c.GlobalBool("mac-only-encrypted") || c.Bool("mac-only-encrypted")
 	var err error
 	if optionalConfig == nil {
 		optionalConfig, err = loadConfig(c, fileName, nil)
