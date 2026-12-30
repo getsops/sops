@@ -195,7 +195,8 @@ func Run(opts Opts) error {
 // getDestinationPath returns the path of the file in the destination, always with forward slashes
 func getDestinationPath(opts Opts, path string, omitExtensions bool) (string, error) {
 	_, destinationPath := filepath.Split(path)
-	if opts.Recursive {
+	// --recursive can also be given a single file, which has no path relative to itself
+	if opts.Recursive && opts.InputPath != opts.RootPath {
 		var err error
 		destinationPath, err = filepath.Rel(opts.RootPath, opts.InputPath)
 		if err != nil {
