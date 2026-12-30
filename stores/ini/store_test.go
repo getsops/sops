@@ -378,3 +378,12 @@ func TestEmitComplexValues(t *testing.T) {
 		assert.ErrorContains(t, err, "cannot use complex value in INI file; offending key key")
 	}
 }
+
+func TestEmitNonStringSectionKey(t *testing.T) {
+	store := &Store{}
+	_, err := store.EmitPlainFile(sops.TreeBranches{{{
+		Key:   123,
+		Value: sops.TreeBranch{{Key: "key", Value: "value"}},
+	}}})
+	assert.ErrorContains(t, err, "cannot use non-string section names in INI files")
+}
