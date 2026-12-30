@@ -48,3 +48,36 @@ func TestEmitPlainFileEmptyAndCRKeyAndMultilineComment(t *testing.T) {
 		})
 	}
 }
+
+func TestEmitPlainFileRejectsNonStringKeyAndCRValue(t *testing.T) {
+	store := &Store{}
+
+	t.Run("non-string key is rejected", func(t *testing.T) {
+		for _, key := range []any{123, true} {
+			_, err := store.EmitPlainFile(sops.TreeBranches{{
+				{Key: key, Value: "value"},
+			}})
+			require.Error(t, err)
+		}
+	})
+
+	t.Run("value containing CR is rejected", func(t *testing.T) {
+		for _, val := range []string{"secret\r", "a\rb", "line1\r\nline2"} {
+			_, err := store.EmitPlainFile(sops.TreeBranches{{
+				{Key: "SECRET", Value: val},
+			}})
+			require.Error(t, err, "value=%q", val)
+		}
+	})
+
+	t.Run("value from non-string with CR is rejected", func(t *testing.T) {
+		_, err := store.EmitPlainFile(sops.TreeBranches{{
+			{Key: "SECRET", Value: crStringer{}},
+		}})
+		require.Error(t, err)
+	})
+}
+
+type crStringer struct{}
+
+func (crStringer) String() string { return "bad\rval" }
