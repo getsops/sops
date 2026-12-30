@@ -78,7 +78,7 @@ func TestGetDataKeyErrorError(t *testing.T) {
 	}
 }
 
-func TestGetDataKeyErrorUserErrorTrailer(t *testing.T) {
+func TestGetDataKeyErrorUserError(t *testing.T) {
 	const (
 		anyKey = "In order for SOPS to recover the file, at least one key has to be successful, but none were."
 		shamir = "encrypted with a Shamir threshold of 2, but only 1 part(s) were successfully recovered"
@@ -114,6 +114,15 @@ func TestGetDataKeyErrorUserErrorTrailer(t *testing.T) {
 			},
 			expected:    shamir,
 			notExpected: anyKey,
+		},
+		{
+			name: "successful groups are not listed",
+			err: getDataKeyError{
+				RequiredSuccessfulKeyGroups: 2,
+				GroupResults:                []error{nil, failed},
+			},
+			expected:    "Group 1:",
+			notExpected: "Group 0:",
 		},
 	}
 	for _, tt := range tests {

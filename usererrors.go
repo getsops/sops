@@ -41,6 +41,21 @@ func (err *getDataKeyError) usesShamir() bool {
 	return len(err.GroupResults) > 1
 }
 
+// failedGroups returns the errors of the key groups that could not be
+// decrypted.
+func (err *getDataKeyError) failedGroups() []*decryptGroupError {
+	var groupErrs []*decryptGroupError
+	for i, res := range err.GroupResults {
+		if res != nil {
+			groupErrs = append(groupErrs, &decryptGroupError{
+				err:       res,
+				groupName: fmt.Sprintf("%d", i),
+			})
+		}
+	}
+	return groupErrs
+}
+
 func (err *getDataKeyError) Error() string {
 	required := 1
 	if err.usesShamir() {
@@ -49,14 +64,8 @@ func (err *getDataKeyError) Error() string {
 	msg := fmt.Sprintf("Error getting data key: %d successful groups "+
 		"required, got %d", required, err.successfulKeyGroups())
 	var groupErrs []string
-	for i, res := range err.GroupResults {
-		if res != nil {
-			groupErr := decryptGroupError{
-				err:       res,
-				groupName: fmt.Sprintf("%d", i),
-			}
-			groupErrs = append(groupErrs, groupErr.Error())
-		}
+	for _, groupErr := range err.failedGroups() {
+		groupErrs = append(groupErrs, groupErr.Error())
 	}
 	if len(groupErrs) > 0 {
 		msg += ": " + strings.Join(groupErrs, "; ")
@@ -66,11 +75,7 @@ func (err *getDataKeyError) Error() string {
 
 func (err *getDataKeyError) UserError() string {
 	var groupErrs []string
-	for i, res := range err.GroupResults {
-		groupErr := decryptGroupError{
-			err:       res,
-			groupName: fmt.Sprintf("%d", i),
-		}
+	for _, groupErr := range err.failedGroups() {
 		groupErrs = append(groupErrs, groupErr.UserError())
 	}
 	var trailer string
