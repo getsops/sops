@@ -2,7 +2,6 @@ package common
 
 import (
 	"os"
-	"time"
 )
 
 // FileState records the metadata of a file at one point in time, so that a
@@ -15,9 +14,8 @@ import (
 // that happens within the timestamp resolution of the filesystem, can therefore
 // go unnoticed.
 type FileState struct {
-	path    string
-	info    os.FileInfo
-	modTime time.Time
+	path string
+	info os.FileInfo
 }
 
 // CaptureFileState records the current metadata of the file at path.
@@ -26,7 +24,7 @@ func CaptureFileState(path string) (*FileState, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &FileState{path: path, info: info, modTime: info.ModTime()}, nil
+	return &FileState{path: path, info: info}, nil
 }
 
 // Changed reports whether the file has been modified, replaced or removed
@@ -39,7 +37,7 @@ func (s *FileState) Changed() (bool, error) {
 	}
 	changed := !os.SameFile(s.info, info) ||
 		s.info.Size() != info.Size() ||
-		!s.modTime.Equal(info.ModTime()) ||
+		!s.info.ModTime().Equal(info.ModTime()) ||
 		s.info.Mode() != info.Mode()
 	return changed, nil
 }

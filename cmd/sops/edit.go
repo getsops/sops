@@ -145,7 +145,7 @@ func rejectChangedFile(loaded *common.FileState, edited []byte) error {
 // detected.
 func preserveEditedResult(path string, content []byte) (string, error) {
 	// Reserve a unique name, then let the common write helper create the file.
-	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".sops-edit-*"+filepath.Ext(path))
+	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".sops-edit-*"+filepath.Ext(path))
 	if err != nil {
 		return "", err
 	}
@@ -157,7 +157,7 @@ func preserveEditedResult(path string, content []byte) (string, error) {
 	if err := os.Remove(name); err != nil {
 		return "", err
 	}
-	if err := common.WriteFileOrStdout(name, content, true, common.OutputModeOwnerCreate); err != nil {
+	if err := common.WriteFileOrStdout(name, content, false, common.OutputModeOwnerAlways); err != nil {
 		os.Remove(name)
 		return "", err
 	}
