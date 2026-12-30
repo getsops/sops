@@ -32,6 +32,10 @@ type editOpts struct {
 	DecryptionOrder           []string
 	ShowMasterKeys            bool
 	AcceptUnencryptedComments bool
+	// loadedFileState, if non-nil, receives the state of the file as it was
+	// before the file was loaded. The caller checks it once immediately
+	// before writing the edited result.
+	loadedFileState **common.FileState
 }
 
 type editExampleOpts struct {
@@ -74,6 +78,11 @@ func editExample(opts editExampleOpts) ([]byte, error) {
 }
 
 func edit(opts editOpts) ([]byte, error) {
+	// Capture the file's state before loading it, so that any change made
+	// while loading, during decryption, or while editing is detected before
+	// writing.
+	loaded, stateErr := common.CaptureFileState(opts.InputPath)
+
 	// Load the file
 	tree, err := common.LoadEncryptedFileWithBugFixes(common.GenericDecryptOpts{
 		Cipher:      opts.Cipher,
@@ -85,6 +94,13 @@ func edit(opts editOpts) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if stateErr != nil {
+		return nil, common.NewExitError(fmt.Sprintf("Could not read input file: %s", stateErr), codes.CouldNotReadInputFile)
+	}
+	if opts.loadedFileState != nil {
+		*opts.loadedFileState = loaded
+	}
+
 	// Decrypt the file
 	dataKey, err := common.DecryptTree(common.DecryptTreeOpts{
 		Cipher:                    opts.Cipher,
@@ -99,6 +115,50 @@ func edit(opts editOpts) ([]byte, error) {
 	}
 
 	return editTree(opts, tree, dataKey)
+}
+
+// rejectChangedFile checks whether the file has changed since loaded was
+// captured. If it has, or the file can no longer be inspected, the edited
+// result is saved beside the file and an error is returned so the caller does
+// not overwrite the change.
+func rejectChangedFile(loaded *common.FileState, edited []byte) error {
+	changed, err := loaded.Changed()
+	if !changed {
+		return nil
+	}
+
+	path := loaded.Path()
+	saved, saveErr := preserveEditedResult(path, edited)
+	reason := "changed while it was being edited"
+	if err != nil {
+		reason = fmt.Sprintf("could not be checked after editing (%s)", err)
+	}
+	if saveErr != nil {
+		return common.NewExitError(fmt.Sprintf("%s %s, and the edited result could not be saved: %s. The file was not overwritten.", path, reason, saveErr), codes.CouldNotWriteOutputFile)
+	}
+	return common.NewExitError(fmt.Sprintf("%s %s. It was left unchanged, and the edited result was saved to %s.", path, reason, saved), codes.CouldNotWriteOutputFile)
+}
+
+// preserveEditedResult writes content to a new file in the same directory as
+// path and returns that file's name. The file is created with owner-only
+// permissions, and the extension of path is kept so the format can still be
+// detected.
+func preserveEditedResult(path string, content []byte) (string, error) {
+	// Reserve a unique name, then let the common write helper create the file.
+	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".sops-edit-*"+filepath.Ext(path))
+	if err != nil {
+		return "", err
+	}
+	name := f.Name()
+	if err := f.Close(); err != nil {
+		os.Remove(name)
+		return "", err
+	}
+	if err := common.WriteFileOrStdout(name, content, false, common.OutputModeOwnerAlways); err != nil {
+		os.Remove(name)
+		return "", err
+	}
+	return name, nil
 }
 
 type cancelError struct{}
