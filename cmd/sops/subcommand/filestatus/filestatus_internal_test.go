@@ -34,6 +34,10 @@ func TestFileStatus(t *testing.T) {
 			name: "file without mac should be reported as cleartext",
 			file: "functional-tests/res/plainfile.yaml",
 		},
+		{
+			name: "plain binary file should be reported as cleartext",
+			file: "LICENSE",
+		},
 	}
 
 	for _, tt := range tests {
