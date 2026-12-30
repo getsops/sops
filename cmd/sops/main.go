@@ -1450,6 +1450,7 @@ func main() {
 				var output []byte
 				_, statErr := os.Stat(fileName)
 				fileExists := statErr == nil
+				var loadedFileState *common.FileState
 				opts := editOpts{
 					OutputStore:               outputStore,
 					InputStore:                inputStore,
@@ -1460,6 +1461,7 @@ func main() {
 					IgnoreMAC:                 c.Bool("ignore-mac"),
 					ShowMasterKeys:            c.Bool("show-master-keys"),
 					AcceptUnencryptedComments: c.Bool("accept-unencrypted-comments"),
+					loadedFileState:           &loadedFileState,
 				}
 				if fileExists {
 					output, err = edit(opts)
@@ -1483,6 +1485,11 @@ func main() {
 
 				// We open the file *after* the operations on the tree have been
 				// executed to avoid truncating it when there's errors
+				if fileExists {
+					if err = rejectChangedFile(loadedFileState, output); err != nil {
+						return toExitError(err)
+					}
+				}
 				err = common.WriteFileInplace(fileName, output, c.String("output-mode"))
 				if err != nil {
 					return toExitError(err)
@@ -2078,9 +2085,11 @@ func main() {
 			})
 		}
 
+		var loadedFileState *common.FileState
+		fileExists := false
 		if isEditMode {
 			_, statErr := os.Stat(fileName)
-			fileExists := statErr == nil
+			fileExists = statErr == nil
 			opts := editOpts{
 				OutputStore:               outputStore,
 				InputStore:                inputStore,
@@ -2091,6 +2100,7 @@ func main() {
 				IgnoreMAC:                 c.Bool("ignore-mac"),
 				ShowMasterKeys:            c.Bool("show-master-keys"),
 				AcceptUnencryptedComments: c.Bool("accept-unencrypted-comments"),
+				loadedFileState:           &loadedFileState,
 			}
 			if fileExists {
 				output, err = edit(opts)
@@ -2118,6 +2128,11 @@ func main() {
 
 		// We open the file *after* the operations on the tree have been
 		// executed to avoid truncating it when there's errors
+		if isEditMode && fileExists {
+			if err = rejectChangedFile(loadedFileState, output); err != nil {
+				return toExitError(err)
+			}
+		}
 		if c.Bool("in-place") || isEditMode || isSetMode {
 			err = common.WriteFileInplace(fileName, output, c.String("output-mode"))
 			if err != nil {

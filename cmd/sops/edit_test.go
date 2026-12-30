@@ -12,6 +12,7 @@ import (
 	"github.com/getsops/sops/v3"
 	"github.com/getsops/sops/v3/aes"
 	"github.com/getsops/sops/v3/age"
+	"github.com/getsops/sops/v3/cmd/sops/common"
 )
 
 func TestEditKeepsChanges(t *testing.T) {
@@ -123,4 +124,71 @@ func TestEditShowMasterKeysAddsKey(t *testing.T) {
 		t.Setenv(age.SopsAgeKeyEnv, identity)
 		assert.Equal(t, "secret: value\n", decryptTestFile(t, path))
 	}
+}
+
+func TestEditDoesNotOverwriteConcurrentChange(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the test editor is a shell script")
+	}
+	isolateAgeEnvironment(t)
+	key := newTestAgeKey(t)
+	path := encryptTestFile(t, "secret: old\n", []sops.KeyGroup{{key}})
+	concurrent := encryptTestFile(t, "secret: concurrent\n", []sops.KeyGroup{{key}})
+	concurrentBytes, err := os.ReadFile(concurrent)
+	require.NoError(t, err)
+
+	editor := filepath.Join(t.TempDir(), "editor.sh")
+	script := "#!/bin/sh\ncp '" + concurrent + "' '" + path + "'\nsed 's/secret: old/secret: new/' \"$1\" > \"$1.tmp\" && mv \"$1.tmp\" \"$1\"\n"
+	require.NoError(t, os.WriteFile(editor, []byte(script), 0700))
+	t.Setenv("SOPS_EDITOR", editor)
+
+	store := testYAMLStore()
+	var loaded *common.FileState
+	output, err := edit(editOpts{
+		Cipher:          aes.NewCipher(),
+		InputStore:      store,
+		OutputStore:     store,
+		InputPath:       path,
+		KeyServices:     testKeyServices(),
+		loadedFileState: &loaded,
+	})
+	require.NoError(t, err)
+	require.ErrorContains(t, rejectChangedFile(loaded, output), "changed while it was being edited")
+
+	after, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, concurrentBytes, after)
+
+	matches, err := filepath.Glob(filepath.Join(filepath.Dir(path), filepath.Base(path)+".sops-edit-*"))
+	require.NoError(t, err)
+	require.Len(t, matches, 1)
+	assert.Equal(t, "secret: new\n", decryptTestFile(t, matches[0]))
+}
+
+func TestRejectChangedFileBeforeWrite(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "secret.yaml")
+	original := []byte("original ciphertext")
+	require.NoError(t, os.WriteFile(path, original, 0600))
+	loaded, err := common.CaptureFileState(path)
+	require.NoError(t, err)
+
+	require.NoError(t, rejectChangedFile(loaded, []byte("edited ciphertext")))
+
+	changed := []byte("changed ciphertext")
+	require.NoError(t, os.WriteFile(path, changed, 0600))
+	err = rejectChangedFile(loaded, []byte("edited ciphertext"))
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "changed while it was being edited")
+
+	after, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, changed, after)
+
+	matches, err := filepath.Glob(filepath.Join(dir, "secret.yaml.sops-edit-*"))
+	require.NoError(t, err)
+	require.Len(t, matches, 1)
+	saved, err := os.ReadFile(matches[0])
+	require.NoError(t, err)
+	assert.Equal(t, []byte("edited ciphertext"), saved)
 }
