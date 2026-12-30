@@ -333,6 +333,23 @@ func TestUpdateKeysFileStillDecrypts(t *testing.T) {
 	}
 }
 
+func TestUpdateKeysRefusesEmptyKeyGroup(t *testing.T) {
+	ids := identities(t, 1)
+	path, configPath, _ := encryptedFile(t, [][]string{{ids[0]}})
+	before, err := os.ReadFile(path)
+	require.NoError(t, err)
+	// A misspelled key type leaves the matching rule without any keys.
+	config := fmt.Sprintf("creation_rules:\n  - key_groups:\n      - ages:\n          - %s\n", ids[0])
+	require.NoError(t, os.WriteFile(configPath, []byte(config), 0o600))
+
+	err = UpdateKeys(Opts{InputPath: path, ConfigPath: configPath, KeyServices: svcs})
+
+	require.ErrorContains(t, err, "empty key group provided")
+	after, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+}
+
 // identities returns n age recipients and makes their identities available
 // for decryption.
 func identities(t *testing.T, n int) []string {
