@@ -1070,6 +1070,10 @@ func main() {
 					Name:  "encrypted-comment-regex",
 					Usage: "set the encrypted comment suffix. When specified, only keys that have comment matching the regex will be encrypted.",
 				},
+				cli.BoolFlag{
+					Name:  "mac-only-encrypted",
+					Usage: "compute MAC only over values which end up encrypted",
+				},
 				cli.StringFlag{
 					Name:  "encryption-context",
 					Usage: "comma separated list of KMS encryption context key:value pairs",
@@ -1401,6 +1405,18 @@ func main() {
 				cli.StringFlag{
 					Name:  "encrypted-regex",
 					Usage: "set the encrypted key regex. When specified, only keys matching the regex will be encrypted.",
+				},
+				cli.StringFlag{
+					Name:  "unencrypted-comment-regex",
+					Usage: "set the unencrypted comment suffix. When specified, only keys that have comment matching the regex will be left unencrypted.",
+				},
+				cli.StringFlag{
+					Name:  "encrypted-comment-regex",
+					Usage: "set the encrypted comment suffix. When specified, only keys that have comment matching the regex will be encrypted.",
+				},
+				cli.BoolFlag{
+					Name:  "mac-only-encrypted",
+					Usage: "compute MAC only over values which end up encrypted",
 				},
 				cli.StringFlag{
 					Name:  "encryption-context",
@@ -2181,7 +2197,7 @@ func getEncryptConfig(c *cli.Context, fileName string, inputStore common.Store, 
 	unencryptedRegex := c.String("unencrypted-regex")
 	encryptedCommentRegex := c.String("encrypted-comment-regex")
 	unencryptedCommentRegex := c.String("unencrypted-comment-regex")
-	macOnlyEncrypted := c.GlobalBool("mac-only-encrypted")
+	macOnlyEncrypted := c.GlobalBool("mac-only-encrypted") || c.Bool("mac-only-encrypted")
 	var err error
 	if optionalConfig == nil {
 		optionalConfig, err = loadConfig(c, fileName, nil)
