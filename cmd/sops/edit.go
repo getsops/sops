@@ -200,8 +200,8 @@ func editTree(opts editOpts, tree *sops.Tree, dataKey []byte) ([]byte, error) {
 
 	tmpfileName := tmpfile.Name()
 
-	// Catch when the user presses Ctrl+C, or kills SOPS.
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGINT, syscall.SIGTERM, syscall.SIGKILL)
+	// Catch when the user presses Ctrl+C, closes the terminal, or kills SOPS.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGINT, syscall.SIGTERM, syscall.SIGKILL, syscall.SIGHUP)
 	defer stop()
 
 	result := make(chan editTreeResult, 1)
@@ -256,18 +256,38 @@ func editTreeImpl(tmpfile *os.File, tmpfileName string, opts editOpts, tree *sop
 
 	oldKeyGroups, oldShamirThreshold := tree.Metadata.KeyGroups, tree.Metadata.ShamirThreshold
 
-	// Let the user edit the file
-	err = runEditorUntilOk(runEditorUntilOkOpts{
-		InputStore:     opts.InputStore,
-		OutputStore:    opts.OutputStore,
-		OriginalHash:   origHash,
-		TmpFileName:    tmpfileName,
-		ShowMasterKeys: opts.ShowMasterKeys,
-		Tree:           tree})
-	if err != nil {
-		return createError(err)
-	}
+	for {
+		// Let the user edit the file
+		err = runEditorUntilOk(runEditorUntilOkOpts{
+			InputStore:     opts.InputStore,
+			OutputStore:    opts.OutputStore,
+			OriginalHash:   origHash,
+			TmpFileName:    tmpfileName,
+			ShowMasterKeys: opts.ShowMasterKeys,
+			Tree:           tree})
+		if err != nil {
+			return createError(err)
+		}
 
+		encryptedFile, err := encryptEditedTree(opts, tree, dataKey, oldKeyGroups, oldShamirThreshold)
+		if err == nil {
+			return editTreeResult{
+				value: encryptedFile,
+				err:   nil,
+			}
+		}
+		log.WithField(
+			"error",
+			err,
+		).Error("Could not encrypt the edited file. " + pressKeyMsg)
+		if waitForKeyPress() != nil {
+			// Nobody can retry, so report why the encryption failed
+			return createError(err)
+		}
+	}
+}
+
+func encryptEditedTree(opts editOpts, tree *sops.Tree, dataKey []byte, oldKeyGroups []sops.KeyGroup, oldShamirThreshold int) ([]byte, error) {
 	// If the user changed the master keys, the data key has to be encrypted again
 	keysChanged := tree.Metadata.ShamirThreshold != oldShamirThreshold
 	for _, diff := range common.DiffKeyGroups(oldKeyGroups, tree.Metadata.KeyGroups, false) {
@@ -276,27 +296,24 @@ func editTreeImpl(tmpfile *os.File, tmpfileName string, opts editOpts, tree *sop
 	if keysChanged {
 		errs := tree.Metadata.UpdateMasterKeysWithKeyServices(dataKey, opts.KeyServices)
 		if len(errs) > 0 {
-			return createError(common.NewExitError(fmt.Sprintf("Error encrypting the data key with one or more master keys: %s", errs), codes.CouldNotRetrieveKey))
+			return nil, common.NewExitError(fmt.Sprintf("Error encrypting the data key with one or more master keys: %s", errs), codes.CouldNotRetrieveKey)
 		}
 	}
 
 	// Encrypt the file
-	err = common.EncryptTree(common.EncryptTreeOpts{
+	err := common.EncryptTree(common.EncryptTreeOpts{
 		DataKey: dataKey, Tree: tree, Cipher: opts.Cipher,
 	})
 	if err != nil {
-		return createError(err)
+		return nil, err
 	}
 
 	// Output the file
 	encryptedFile, err := opts.OutputStore.EmitEncryptedFile(*tree)
 	if err != nil {
-		return createError(common.NewExitError(fmt.Sprintf("Could not marshal tree: %s", err), codes.ErrorDumpingTree))
+		return nil, common.NewExitError(fmt.Sprintf("Could not marshal tree: %s", err), codes.ErrorDumpingTree)
 	}
-	return editTreeResult{
-		value: encryptedFile,
-		err:   nil,
-	}
+	return encryptedFile, nil
 }
 
 const pressKeyMsg = "Press enter to return to the editor, or Ctrl+C to exit."
