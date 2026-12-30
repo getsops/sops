@@ -2,6 +2,7 @@ package dotenv
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -86,6 +87,30 @@ func TestEmitValueSimple(t *testing.T) {
 		value    interface{}
 		expected string
 	}{
+		{
+			sops.TreeBranches{
+				sops.TreeBranch{
+					sops.TreeItem{
+						Key:   "foo",
+						Value: "bar",
+					},
+					sops.TreeItem{
+						Key:   "baz",
+						Value: "bam",
+					},
+				},
+			},
+			"foo=bar\nbaz=bam\n",
+		},
+		{
+			sops.TreeBranch{
+				sops.TreeItem{
+					Key:   "foo",
+					Value: "bar",
+				},
+			},
+			"foo=bar\n",
+		},
 		{8080, "8080"},
 		{1.5, "1.5"},
 		{2.0, "2.0"},
@@ -100,7 +125,6 @@ func TestEmitValueSimple(t *testing.T) {
 
 func TestEmitValueNotSimple(t *testing.T) {
 	for _, value := range []interface{}{
-		BRANCH,
 		[]interface{}{"a", "b"},
 		nil,
 	} {
@@ -160,4 +184,21 @@ func TestEmitMultipleDocuments(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, string(single), string(out))
 	assert.Contains(t, logs.String(), "Only the first of the 2 documents is written")
+}
+
+func TestEmitInvalidKeys(t *testing.T) {
+	store := &Store{}
+	for _, key := range []string{"#a", "a=b", "=", "a\nb"} {
+		_, err := store.EmitPlainFile(sops.TreeBranches{{{Key: key, Value: "value"}}})
+		assert.ErrorContains(t, err, fmt.Sprintf("offending key %q", key))
+	}
+	// Unusual keys that can be read back are still accepted.
+	for _, key := range []string{"", "a#b", " #a", "a b", "a:b"} {
+		branches := sops.TreeBranches{{{Key: key, Value: "value"}}}
+		out, err := store.EmitPlainFile(branches)
+		assert.NoError(t, err)
+		loaded, err := store.LoadPlainFile(out)
+		assert.NoError(t, err)
+		assert.Equal(t, branches, loaded)
+	}
 }

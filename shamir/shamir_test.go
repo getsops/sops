@@ -79,6 +79,38 @@ func TestCombine_invalid(t *testing.T) {
 	if _, err := Combine(parts); err == nil {
 		t.Fatalf("should err")
 	}
+
+	// Zero x-coordinate (evaluates directly to the secret at the origin)
+	parts = [][]byte{
+		{0x42, 0x00},
+		{0x99, 0x01},
+	}
+	if got, err := Combine(parts); err == nil {
+		t.Fatalf("expected error for zero x-coordinate, got %x", got)
+	}
+
+	// More than 255 parts cannot have unique non-zero GF(2^8) coordinates
+	tooMany := make([][]byte, 256)
+	for i := range tooMany {
+		tooMany[i] = []byte{byte(i), byte(i)}
+	}
+	if _, err := Combine(tooMany); err == nil {
+		t.Fatalf("expected error for more than 255 parts")
+	}
+
+	// Boundary check: 255 valid shares (coordinates 1..255) still combine cleanly
+	secret := []byte("max-parts")
+	out, err := Split(secret, 255, 2)
+	if err != nil {
+		t.Fatalf("unexpected Split error: %v", err)
+	}
+	recomb, err := Combine([][]byte{out[0], out[254]})
+	if err != nil {
+		t.Fatalf("unexpected Combine error: %v", err)
+	}
+	if !bytes.Equal(recomb, secret) {
+		t.Fatalf("expected %q, got %q", secret, recomb)
+	}
 }
 
 func TestCombine(t *testing.T) {

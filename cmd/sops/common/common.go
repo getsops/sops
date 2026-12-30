@@ -1,6 +1,7 @@
 package common
 
 import (
+	"crypto/subtle"
 	"fmt"
 	"io"
 	"os"
@@ -150,7 +151,8 @@ func DecryptTree(opts DecryptTreeOpts) (dataKey []byte, err error) {
 		if err != nil {
 			return nil, NewExitError(fmt.Sprintf("Cannot decrypt MAC: %s", err), codes.MacMismatch)
 		}
-		if fileMac != computedMac {
+		fileMacStr, isStr := fileMac.(string)
+		if !isStr || subtle.ConstantTimeCompare([]byte(fileMacStr), []byte(computedMac)) != 1 {
 			// If the file has an empty MAC, display "no MAC" instead of not displaying anything
 			if fileMac == "" {
 				fileMac = "no MAC"
