@@ -396,7 +396,7 @@ func TestOpenFileCloseWipesBuffer(t *testing.T) {
 	}
 }
 
-func TestConsumedStreamAfterClear(t *testing.T) {
+func TestEmptyStream(t *testing.T) {
 	Enable()
 	t.Cleanup(Disable)
 
@@ -405,30 +405,27 @@ func TestConsumedStreamAfterClear(t *testing.T) {
 		t.Fatalf("failed to create pipe: %v", err)
 	}
 	defer r.Close()
-	path := filepath.Join("/dev/fd", fmt.Sprintf("%d", r.Fd()))
-
-	content := []byte("read-once secret")
-	if _, err := w.Write(content); err != nil {
-		t.Fatalf("failed to write to pipe: %v", err)
-	}
 	w.Close()
 
-	b, err := ReadFile(path)
+	path := filepath.Join("/dev/fd", fmt.Sprintf("%d", r.Fd()))
+
+	b1, err := ReadFile(path)
 	if err != nil {
-		t.Fatalf("first ReadFile failed: %v", err)
+		t.Fatalf("first ReadFile on empty stream failed: %v", err)
 	}
-	if !bytes.Equal(b, content) {
-		t.Fatalf("expected %q, got %q", content, b)
+	if len(b1) != 0 {
+		t.Fatalf("expected empty content, got %q", b1)
+	}
+	if _, ok := fileStreamCache.Load(path); !ok {
+		t.Error("expected empty stream to be cached")
 	}
 
-	Clear()
-
-	b, err = ReadFile(path)
-	if !errors.Is(err, ErrStreamEmpty) {
-		t.Fatalf("expected ErrStreamEmpty after Clear, got %q, %v", b, err)
+	b2, err := ReadFile(path)
+	if err != nil {
+		t.Fatalf("second ReadFile on empty stream failed: %v", err)
 	}
-	if _, ok := fileStreamCache.Load(path); ok {
-		t.Error("expected consumed stream NOT to be cached")
+	if len(b2) != 0 {
+		t.Fatalf("expected empty cached content, got %q", b2)
 	}
 }
 

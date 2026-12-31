@@ -17,11 +17,6 @@ const maxStreamSize int64 = 10 * 1024 * 1024 // 10 MiB
 // ErrStreamTooLarge is returned when a stream exceeds the maximum allowed size.
 var ErrStreamTooLarge = errors.New("cache: stream exceeds maximum allowed size")
 
-// ErrStreamEmpty is returned when a stream yields no data, which usually means
-// it was already consumed (e.g. re-read after its cache entry was cleared).
-// It is returned instead of caching empty content.
-var ErrStreamEmpty = errors.New("cache: stream is empty or was already consumed")
-
 var (
 	cacheEnabled    atomic.Bool
 	fileStreamCache sync.Map
@@ -125,9 +120,6 @@ func readLimited(path string, maxBytes int64) ([]byte, error) {
 	if int64(len(b)) > maxBytes {
 		clear(b)
 		return nil, ErrStreamTooLarge
-	}
-	if len(b) == 0 {
-		return nil, ErrStreamEmpty
 	}
 	return b, nil
 }
