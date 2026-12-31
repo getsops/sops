@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"os"
+	"slices"
 
 	"github.com/getsops/sops/v3"
 	"github.com/getsops/sops/v3/cmd/sops/codes"
@@ -14,10 +15,8 @@ import (
 
 type replaceOpts struct {
 	Cipher                    sops.Cipher
-	InputStore                sops.Store
-	OutputStore               sops.Store
+	Store                     sops.Store
 	InputPath                 string
-	IgnoreMAC                 bool
 	Plaintext                 []byte
 	KeyServices               []keyservice.KeyServiceClient
 	DecryptionOrder           []string
@@ -32,20 +31,19 @@ func replace(opts replaceOpts) ([]byte, bool, error) {
 	if len(bytes.TrimSpace(opts.Plaintext)) == 0 {
 		return nil, false, common.NewExitError(&needAtLeastOneDocument{}, codes.NeedAtLeastOneDocument)
 	}
-	branches, err := opts.InputStore.LoadPlainFile(opts.Plaintext)
+	branches, err := opts.Store.LoadPlainFile(opts.Plaintext)
 	if err != nil {
 		return nil, false, common.NewExitError(fmt.Sprintf("Error unmarshalling plaintext: %s", err), codes.CouldNotReadInputFile)
 	}
-	if err, code := validateFileForEncryption(opts.OutputStore, branches); err != nil {
+	if err, code := validateFileForEncryption(opts.Store, branches); err != nil {
 		return nil, false, common.NewExitError(err, code)
 	}
 
 	// Load the file
 	tree, err := common.LoadEncryptedFileWithBugFixes(common.GenericDecryptOpts{
 		Cipher:      opts.Cipher,
-		InputStore:  opts.InputStore,
+		InputStore:  opts.Store,
 		InputPath:   opts.InputPath,
-		IgnoreMAC:   opts.IgnoreMAC,
 		KeyServices: opts.KeyServices,
 	})
 	if err != nil {
@@ -57,7 +55,6 @@ func replace(opts replaceOpts) ([]byte, bool, error) {
 	// ciphertext again.
 	dataKey, err := common.DecryptTree(common.DecryptTreeOpts{
 		Cipher:                    opts.Cipher,
-		IgnoreMac:                 opts.IgnoreMAC,
 		Tree:                      tree,
 		KeyServices:               opts.KeyServices,
 		DecryptionOrder:           opts.DecryptionOrder,
@@ -67,14 +64,8 @@ func replace(opts replaceOpts) ([]byte, bool, error) {
 		return nil, false, err
 	}
 
-	// Compare the contents before encryption, which modifies the tree. Current
-	// contents that cannot be written as plaintext can still be replaced.
-	newPlaintext, err := opts.OutputStore.EmitPlainFile(branches)
-	if err != nil {
-		return nil, false, common.NewExitError(fmt.Sprintf("Could not marshal tree: %s", err), codes.ErrorDumpingTree)
-	}
-	oldPlaintext, err := opts.OutputStore.EmitPlainFile(tree.Branches)
-	changed := err != nil || !bytes.Equal(oldPlaintext, newPlaintext)
+	// Compare the contents before encryption, which modifies the tree
+	changed := !slices.EqualFunc(branches, tree.Branches, sops.TreeBranch.Equals)
 
 	// Replace the contents
 	tree.Branches = branches
@@ -93,13 +84,16 @@ func replace(opts replaceOpts) ([]byte, bool, error) {
 		return nil, false, err
 	}
 
-	encryptedFile, err := opts.OutputStore.EmitEncryptedFile(*tree)
+	encryptedFile, err := opts.Store.EmitEncryptedFile(*tree)
 	if err != nil {
 		return nil, false, common.NewExitError(fmt.Sprintf("Could not marshal tree: %s", err), codes.ErrorDumpingTree)
 	}
 	return encryptedFile, changed, nil
 }
 
+// isSameFile returns whether both paths lead to the same existing file, also
+// through a symbolic or hard link. It returns false if one of them cannot be
+// accessed, so that the caller reports that error when it opens the file.
 func isSameFile(path1, path2 string) bool {
 	info1, err1 := os.Stat(path1)
 	info2, err2 := os.Stat(path2)

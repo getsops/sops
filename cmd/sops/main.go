@@ -1748,10 +1748,6 @@ func main() {
 					Name:  "input-type",
 					Usage: "currently json, yaml, dotenv, ini and binary are supported. If not set, sops will use the encrypted file's extension to determine the type",
 				},
-				cli.BoolFlag{
-					Name:  "ignore-mac",
-					Usage: "ignore Message Authentication Code during decryption",
-				},
 				cli.StringFlag{
 					Name:   "decryption-order",
 					Usage:  "comma separated list of decryption key types",
@@ -1786,12 +1782,8 @@ func main() {
 					return toExitError(err)
 				}
 
-				inputStore, err := inputStore(c, fileName)
-				if err != nil {
-					return toExitError(err)
-				}
 				// The file is written back in the format it was read in
-				outputStore, err := outputStoreForType(c, fileName, c.String("input-type"))
+				store, err := storeForType(c, fileName, c.String("input-type"), "input-type")
 				if err != nil {
 					return toExitError(err)
 				}
@@ -1818,13 +1810,11 @@ func main() {
 					return toExitError(err)
 				}
 				output, changed, err := replace(replaceOpts{
-					OutputStore:               outputStore,
-					InputStore:                inputStore,
+					Store:                     store,
 					InputPath:                 fileName,
 					Cipher:                    aes.NewCipher(),
 					KeyServices:               svcs,
 					DecryptionOrder:           order,
-					IgnoreMAC:                 c.Bool("ignore-mac"),
 					Plaintext:                 plaintext,
 					AcceptUnencryptedComments: c.Bool("accept-unencrypted-comments"),
 				})
@@ -2594,10 +2584,13 @@ func inputStore(context *cli.Context, path string) (common.Store, error) {
 }
 
 func outputStore(context *cli.Context, path string) (common.Store, error) {
-	return outputStoreForType(context, path, context.String("output-type"))
+	return storeForType(context, path, context.String("output-type"), "output-type")
 }
 
-func outputStoreForType(context *cli.Context, path string, outputType string) (common.Store, error) {
+// storeForType returns the store for fileType or, if fileType is empty, for the
+// extension of path. The store applies --indent, so it can be used for output.
+// flagName is the name of the flag that fileType comes from.
+func storeForType(context *cli.Context, path string, fileType string, flagName string) (common.Store, error) {
 	storesConf, err := loadStoresConfig(context, path)
 	if err != nil {
 		return nil, err
@@ -2609,9 +2602,9 @@ func outputStoreForType(context *cli.Context, path string, outputType string) (c
 		storesConf.JSONBinary.Indent = indent
 	}
 
-	store, err := common.DefaultStoreForPathOrFormat(storesConf, path, outputType)
+	store, err := common.DefaultStoreForPathOrFormat(storesConf, path, fileType)
 	if err != nil {
-		return nil, fmt.Errorf("invalid --output-type: %w", err)
+		return nil, fmt.Errorf("invalid --%s: %w", flagName, err)
 	}
 	return store, nil
 }

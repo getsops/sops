@@ -21,8 +21,7 @@ func replaceTestOpts(path string, plaintext string) replaceOpts {
 	store := common.DefaultStoreForPath(config.NewStoresConfig(), path)
 	return replaceOpts{
 		Cipher:      aes.NewCipher(),
-		InputStore:  store,
-		OutputStore: store,
+		Store:       store,
 		InputPath:   path,
 		Plaintext:   []byte(plaintext),
 		KeyServices: testKeyServices(),
