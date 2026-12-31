@@ -286,7 +286,10 @@ func (key *MasterKey) createKMSClient(ctx context.Context) (*huaweikms.KmsClient
 		WithCredential(cred).
 		WithRegion(reg)
 
-	hcClient := hcClientBuilder.Build()
+	hcClient, err := hcClientBuilder.SafeBuild()
+	if err != nil {
+		return nil, err
+	}
 
 	// Create KMS client
 	kmsClient := huaweikms.NewKmsClient(hcClient)

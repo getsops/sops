@@ -1,0 +1,72 @@
+name: Fuzz
+
+on:
+  schedule:
+    - cron: '25 6 * * 1'
+  # Allow to run fuzzing manually
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    name: ${{ matrix.package }} ${{ matrix.target }}
+    # Do not run the schedule in forks
+    if: github.event_name != 'schedule' || github.repository == 'getsops/sops'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      # A failure for one target should not stop the others
+      fail-fast: false
+      matrix:
+        include:
+          - package: aes
+            target: FuzzDecrypt
+          - package: stores/dotenv
+            target: FuzzLoadPlainFile
+          - package: stores/dotenv
+            target: FuzzLoadEncryptedFile
+          - package: stores/ini
+            target: FuzzLoadPlainFile
+          - package: stores/ini
+            target: FuzzLoadEncryptedFile
+          - package: stores/json
+            target: FuzzLoadPlainFile
+          - package: stores/json
+            target: FuzzLoadEncryptedFile
+          - package: stores/yaml
+            target: FuzzLoadEncryptedFile
+    env:
+      PACKAGE: ${{ matrix.package }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27'
+          cache: false
+
+      - name: Fuzz
+        run: go test -run='^$' -fuzz="^${TARGET}\$" -fuzztime=10m "./${PACKAGE}"
+
+      # Artifact names cannot contain slashes
+      - name: Determine artifact name
+        if: failure()
+        id: artifact
+        run: echo "name=fuzz-${PACKAGE//\//-}-${TARGET}" >> "${GITHUB_OUTPUT}"
+
+      # The files can be added to the same directory in the repository as
+      # regression tests; 'go test' runs them without -fuzz.
+      - name: Upload failing inputs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.artifact.outputs.name }}
+          path: ${{ matrix.package }}/testdata/fuzz/${{ matrix.target }}/
+          if-no-files-found: ignore

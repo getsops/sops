@@ -258,6 +258,9 @@ func Combine(parts [][]byte) ([]byte, error) {
 	if len(parts) < 2 {
 		return nil, fmt.Errorf("less than two parts cannot be used to reconstruct the secret")
 	}
+	if len(parts) > 255 {
+		return nil, fmt.Errorf("parts cannot exceed 255")
+	}
 
 	// Verify the parts are all the same length
 	firstPartLen := len(parts[0])
@@ -284,6 +287,9 @@ func Combine(parts [][]byte) ([]byte, error) {
 	checkMap := map[byte]bool{}
 	for i, part := range parts {
 		samp := part[firstPartLen-1]
+		if samp == 0 {
+			return nil, fmt.Errorf("invalid part coordinate: cannot be zero")
+		}
 		if exists := checkMap[samp]; exists {
 			return nil, fmt.Errorf("duplicate part detected")
 		}
