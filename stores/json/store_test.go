@@ -1,10 +1,12 @@
 package json
 
 import (
+	"bytes"
 	"testing"
 
 	"github.com/getsops/sops/v3"
 	"github.com/getsops/sops/v3/config"
+	"github.com/getsops/sops/v3/logging"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -190,6 +192,44 @@ func TestDecodeEmpty(t *testing.T) {
 	_, err := Store{}.treeBranchFromJSON([]byte(in))
 	assert.NotNil(t, err)
 	assert.Equal(t, "EOF", err.Error())
+}
+
+func TestLoadPlainFileIncomplete(t *testing.T) {
+	for _, in := range []string{
+		"{",
+		`{"a"`,
+		`{"a":`,
+		`{"a":1`,
+		`{"a":1,`,
+		`{"a":[1`,
+		`{"a":{"b":1}`,
+		`{"a":1,"b":[{"c":2}`,
+	} {
+		t.Run(in, func(t *testing.T) {
+			_, err := NewStore(&config.JSONStoreConfig{}).LoadPlainFile([]byte(in))
+			assert.ErrorContains(t, err, "unexpected EOF")
+		})
+	}
+}
+
+func TestLoadPlainFileTrailingData(t *testing.T) {
+	for _, in := range []string{
+		`{"a":1}{"b":2}`,
+		"{\"a\":1}\n{\"b\":2}\n",
+		`{"a":1}}`,
+		`{"a":1},`,
+		`{"a":1} // comment`,
+	} {
+		t.Run(in, func(t *testing.T) {
+			_, err := NewStore(&config.JSONStoreConfig{}).LoadPlainFile([]byte(in))
+			assert.ErrorContains(t, err, "more data after the end of the object")
+		})
+	}
+
+	// Trailing whitespace is fine.
+	branches, err := NewStore(&config.JSONStoreConfig{}).LoadPlainFile([]byte("{\"a\":1}\r\n\t \n"))
+	assert.NoError(t, err)
+	assert.Equal(t, sops.TreeBranches{sops.TreeBranch{sops.TreeItem{Key: "a", Value: 1}}}, branches)
 }
 
 func TestDecodeNestedJSONObject(t *testing.T) {
@@ -677,4 +717,29 @@ func TestComments(t *testing.T) {
 	out, err := store.EmitPlainFile(tree.Branches)
 	assert.Nil(t, err)
 	assert.Equal(t, expected, string(out))
+}
+
+func TestEmitMultipleDocuments(t *testing.T) {
+	var logs bytes.Buffer
+	logger := logging.Loggers["STORES"]
+	defer logger.SetOutput(logger.Out)
+	logger.SetOutput(&logs)
+
+	store := &Store{}
+	branches := sops.TreeBranches{sops.TreeBranch{{Key: "a", Value: "1"}}}
+	single, err := store.EmitPlainFile(branches)
+	assert.NoError(t, err)
+	assert.Empty(t, logs.String())
+
+	branches = append(branches, sops.TreeBranch{{Key: "b", Value: "2"}})
+	out, err := store.EmitPlainFile(branches)
+	assert.NoError(t, err)
+	assert.Equal(t, string(single), string(out))
+	assert.Contains(t, logs.String(), "Only the first of the 2 documents is written")
+}
+
+func TestEmitNonStringKeyReturnsError(t *testing.T) {
+	s := NewStore(&config.JSONStoreConfig{})
+	_, err := s.EmitPlainFile(sops.TreeBranches{{{Key: 123, Value: "v"}}})
+	assert.ErrorContains(t, err, "non-string")
 }

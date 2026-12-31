@@ -7,6 +7,7 @@ import (
 	logger "log"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -25,6 +26,8 @@ var (
 	// testKMSARN is the ARN on the test AWS KMS server. It is loaded
 	// by TestMain.
 	testKMSARN string
+	// Set SOPS_TEST_SKIP_DOCKER to 1 to skip all Docker-based tests.
+	testSkipDocker, _ = strconv.ParseBool(os.Getenv("SOPS_TEST_SKIP_DOCKER"))
 )
 
 const (
@@ -44,6 +47,11 @@ const (
 // It continues to run all the tests, which can make use of the various `test*`
 // variables.
 func TestMain(m *testing.M) {
+	if testSkipDocker {
+		os.Exit(m.Run())
+		return
+	}
+
 	// Uses a sensible default on Windows (TCP/HTTP) and Linux/MacOS (socket)
 	pool, err := dockertest.NewPool("")
 	if err != nil {
@@ -187,6 +195,39 @@ func TestMasterKeysFromArnString(t *testing.T) {
 	expectedArn2 := "arn:aws:kms:ap-southeast-1:656532927350:key/9006a8aa-0fa6-4c14-930e-a2dfb916de1d"
 	assert.Equal(t, expectedArn2, k2.Arn)
 	assert.Empty(t, k2.Role)
+
+	// Empty items are skipped
+	assert.Len(t, MasterKeysFromArnString(s+", ", nil, "foo"), 2)
+}
+
+func TestParseKMSContextFromString(t *testing.T) {
+	value1 := "value1"
+	value2 := "value2"
+	url := "https://example.com:8080"
+	empty := ""
+
+	for in, expected := range map[string]map[string]*string{
+		"":                             nil,
+		"key1:value1":                  {"key1": &value1},
+		"key1:value1,key2:value2":      {"key1": &value1, "key2": &value2},
+		"key1:" + url + ",key2:value2": {"key1": &url, "key2": &value2},
+		"key1:":                        {"key1": &empty},
+	} {
+		out, err := ParseKMSContextFromString(in)
+		assert.NoError(t, err, in)
+		assert.Equal(t, expected, out, in)
+	}
+
+	for in, invalid := range map[string]string{
+		"key1":             `"key1"`,
+		"key1,key2:value2": `"key1"`,
+		"key1:value1,key2": `"key2"`,
+		"key1:value1,":     `""`,
+	} {
+		out, err := ParseKMSContextFromString(in)
+		assert.EqualError(t, err, invalid+" is not a key:value pair", in)
+		assert.Nil(t, out, in)
+	}
 }
 
 func TestParseKMSContext(t *testing.T) {
@@ -229,6 +270,11 @@ func TestParseKMSContext(t *testing.T) {
 	assert.Equal(t, ParseKMSContext("key1:value1"), map[string]*string{
 		"key1": &value1,
 	})
+	url := "https://example.com:8080"
+	assert.Equal(t, ParseKMSContext("key1:https://example.com:8080,key2:value2"), map[string]*string{
+		"key1": &url,
+		"key2": &value2,
+	})
 	assert.Nil(t, ParseKMSContext("key1,key2:value2"))
 	assert.Nil(t, ParseKMSContext("key1"))
 }
@@ -241,6 +287,10 @@ func TestCreds_ApplyToMasterKey(t *testing.T) {
 }
 
 func TestMasterKey_Encrypt(t *testing.T) {
+	if testSkipDocker {
+		t.Skip("skipping Docker-based test")
+	}
+
 	t.Run("encrypt", func(t *testing.T) {
 		key := createTestMasterKey(testKMSARN)
 		dataKey := []byte("UFO sightings")
@@ -281,6 +331,10 @@ func TestMasterKey_Encrypt(t *testing.T) {
 }
 
 func TestMasterKey_EncryptIfNeeded(t *testing.T) {
+	if testSkipDocker {
+		t.Skip("skipping Docker-based test")
+	}
+
 	key := createTestMasterKey(testKMSARN)
 	assert.NoError(t, key.EncryptIfNeeded([]byte("data")))
 
@@ -304,6 +358,10 @@ func TestMasterKey_SetEncryptedDataKey(t *testing.T) {
 }
 
 func TestMasterKey_Decrypt(t *testing.T) {
+	if testSkipDocker {
+		t.Skip("skipping Docker-based test")
+	}
+
 	t.Run("decrypt", func(t *testing.T) {
 		key := createTestMasterKey(testKMSARN)
 		kmsClient, err := createTestKMSClient(key)
@@ -350,6 +408,10 @@ func TestMasterKey_Decrypt(t *testing.T) {
 }
 
 func TestMasterKey_EncryptDecrypt_RoundTrip(t *testing.T) {
+	if testSkipDocker {
+		t.Skip("skipping Docker-based test")
+	}
+
 	dataKey := []byte("the wheels on the bus go round and round")
 
 	encryptKey := createTestMasterKey(testKMSARN)

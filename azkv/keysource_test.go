@@ -72,6 +72,18 @@ func TestMasterKeysFromURLs(t *testing.T) {
 			},
 		},
 		{
+			name:           "empty items",
+			urls:           " ,https://test.vault.azure.net/keys/test-key/a2a690a4fcc04166b739da342a912c90,",
+			expectKeyCount: 1,
+			expectKeys: []MasterKey{
+				{
+					VaultURL: "https://test.vault.azure.net",
+					Name:     "test-key",
+					Version:  "a2a690a4fcc04166b739da342a912c90",
+				},
+			},
+		},
+		{
 			name:           "multiple URLs",
 			urls:           "https://test.vault.azure.net/keys/test-key/a2a690a4fcc04166b739da342a912c90,https://test2.vault.azure.net/keys/another-test-key/cf0021e8b743453bae758e7fbf71b60e",
 			expectKeyCount: 2,

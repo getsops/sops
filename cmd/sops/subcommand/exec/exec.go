@@ -44,13 +44,9 @@ func GetFile(dir, filename string) (*os.File, error) {
 		}
 		return handle, nil
 	}
-	// If a filename is provided, use that one
-	handle, err := os.Create(filepath.Join(dir, filename))
+	// If a filename is provided, create it owner-only from the start
+	handle, err := os.OpenFile(filepath.Join(dir, filename), os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0600)
 	if err != nil {
-		return nil, err
-	}
-	// read+write for owner only
-	if err = handle.Chmod(0600); err != nil {
 		return nil, err
 	}
 	return handle, nil
@@ -78,6 +74,10 @@ func ExecWithFile(opts ExecOpts) error {
 		if filepath.IsAbs(opts.Filename) || !filepath.IsLocal(opts.Filename) {
 			return fmt.Errorf("The provided filename is not a local path.")
 		}
+		// The file is created directly in the temporary directory. Names like "./app.yaml" are fine.
+		if filepath.Dir(filepath.Clean(opts.Filename)) != "." {
+			return fmt.Errorf("The provided filename must not contain a directory.")
+		}
 	}
 
 	var filename string
@@ -100,8 +100,13 @@ func ExecWithFile(opts ExecOpts) error {
 		if err != nil {
 			return err
 		}
-		handle.Write(opts.Plaintext)
-		handle.Close()
+		if _, err := handle.Write(opts.Plaintext); err != nil {
+			_ = handle.Close()
+			return err
+		}
+		if err := handle.Close(); err != nil {
+			return err
+		}
 		filename = handle.Name()
 	}
 

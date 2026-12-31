@@ -1,10 +1,12 @@
 package common
 
 import (
+	"crypto/subtle"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/fatih/color"
@@ -15,15 +17,63 @@ import (
 	"github.com/getsops/sops/v3/keys"
 	"github.com/getsops/sops/v3/keyservice"
 	"github.com/getsops/sops/v3/kms"
+	"github.com/getsops/sops/v3/logging"
 	"github.com/getsops/sops/v3/stores/dotenv"
 	"github.com/getsops/sops/v3/stores/ini"
 	"github.com/getsops/sops/v3/stores/json"
 	"github.com/getsops/sops/v3/stores/yaml"
 	"github.com/getsops/sops/v3/version"
 	"github.com/mitchellh/go-wordwrap"
+	"github.com/sirupsen/logrus"
 	"github.com/urfave/cli"
 	"golang.org/x/term"
 )
+
+const (
+	// Allowed values for the CLI --output-mode option.
+	OutputModeDefault     = "default"
+	OutputModeOwnerCreate = "owner-create"
+	OutputModeOwnerAlways = "owner-always"
+
+	// The default value for hte CLI --output-mode option. Must be one of the above options.
+	DefaultOutputMode = OutputModeDefault
+)
+
+// EncryptConfig contains the settings that are used to encrypt a file.
+type EncryptConfig struct {
+	UnencryptedSuffix       string
+	EncryptedSuffix         string
+	UnencryptedRegex        string
+	EncryptedRegex          string
+	UnencryptedCommentRegex string
+	EncryptedCommentRegex   string
+	MACOnlyEncrypted        bool
+	KeyGroups               []sops.KeyGroup
+	GroupThreshold          int
+}
+
+// MetadataFromEncryptionConfig returns the metadata of a new file that is
+// encrypted with the given settings.
+func MetadataFromEncryptionConfig(config EncryptConfig) sops.Metadata {
+	return sops.Metadata{
+		KeyGroups:               config.KeyGroups,
+		UnencryptedSuffix:       config.UnencryptedSuffix,
+		EncryptedSuffix:         config.EncryptedSuffix,
+		UnencryptedRegex:        config.UnencryptedRegex,
+		EncryptedRegex:          config.EncryptedRegex,
+		UnencryptedCommentRegex: config.UnencryptedCommentRegex,
+		EncryptedCommentRegex:   config.EncryptedCommentRegex,
+		MACOnlyEncrypted:        config.MACOnlyEncrypted,
+		Version:                 version.Version,
+		ShamirThreshold:         config.GroupThreshold,
+	}
+}
+
+var log *logrus.Logger
+
+func init() {
+	log = logging.NewLogger("CMD")
+}
 
 // ExampleFileEmitter emits example files. This is used by the `sops` binary
 // whenever a new file is created, in order to present the user with a non-empty file
@@ -79,6 +129,8 @@ type DecryptTreeOpts struct {
 	IgnoreMac bool
 	// Cipher is the cryptographic cipher to use to decrypt the values inside the tree
 	Cipher sops.Cipher
+	// Whether to accept unencrypted comments.
+	AcceptUnencryptedComments bool
 }
 
 // DecryptTree decrypts the tree passed in through the DecryptTreeOpts and additionally returns the decrypted data key
@@ -87,7 +139,10 @@ func DecryptTree(opts DecryptTreeOpts) (dataKey []byte, err error) {
 	if err != nil {
 		return nil, NewExitError(err, codes.CouldNotRetrieveKey)
 	}
-	computedMac, err := opts.Tree.Decrypt(dataKey, opts.Cipher)
+	options := &sops.DecryptOptions{
+		AcceptUnencryptedComments: opts.AcceptUnencryptedComments,
+	}
+	computedMac, err := opts.Tree.DecryptWithOptions(dataKey, opts.Cipher, options)
 	if err != nil {
 		return nil, NewExitError(fmt.Sprintf("Error decrypting tree: %s", err), codes.ErrorDecryptingTree)
 	}
@@ -96,7 +151,8 @@ func DecryptTree(opts DecryptTreeOpts) (dataKey []byte, err error) {
 		if err != nil {
 			return nil, NewExitError(fmt.Sprintf("Cannot decrypt MAC: %s", err), codes.MacMismatch)
 		}
-		if fileMac != computedMac {
+		fileMacStr, isStr := fileMac.(string)
+		if !isStr || subtle.ConstantTimeCompare([]byte(fileMacStr), []byte(computedMac)) != 1 {
 			// If the file has an empty MAC, display "no MAC" instead of not displaying anything
 			if fileMac == "" {
 				fileMac = "no MAC"
@@ -152,6 +208,9 @@ func LoadEncryptedFileEx(loader sops.EncryptedFileLoader, inputPath string, read
 	}
 	tree, err := loader.LoadEncryptedFile(fileBytes)
 	tree.FilePath = path
+	if err != nil && err != sops.MetadataNotFound {
+		err = fmt.Errorf("%w (is the file a SOPS-encrypted file in the expected format?)", err)
+	}
 	return &tree, err
 }
 
@@ -188,10 +247,14 @@ func DefaultStoreForPath(c *config.StoresConfig, path string) Store {
 
 // DefaultStoreForPathOrFormat returns the correct format-specific implementation
 // of the Store interface given the formatString if specified, or the path to a file.
-// This is to support the cli, where both are provided.
-func DefaultStoreForPathOrFormat(c *config.StoresConfig, path string, format string) Store {
-	formatFmt := FormatForPathOrString(path, format)
-	return StoreForFormat(formatFmt, c)
+// This is to support the cli, where both are provided. It returns an error if format is
+// neither empty nor a supported format.
+func DefaultStoreForPathOrFormat(c *config.StoresConfig, path string, format string) (Store, error) {
+	formatFmt, err := FormatOrErrorForPathOrString(path, format)
+	if err != nil {
+		return nil, err
+	}
+	return StoreForFormat(formatFmt, c), nil
 }
 
 // KMS_ENC_CTX_BUG_FIXED_VERSION represents the SOPS version in which the
@@ -401,9 +464,10 @@ func RecoverDataKeyFromBuggyKMS(opts GenericDecryptOpts, tree *sops.Tree) []byte
 
 // Diff represents a key diff
 type Diff struct {
-	Common  []keys.MasterKey
-	Added   []keys.MasterKey
-	Removed []keys.MasterKey
+	Common       []keys.MasterKey
+	Added        []keys.MasterKey
+	Removed      []keys.MasterKey
+	OrderChanged bool
 }
 
 func max(a, b int) int {
@@ -413,8 +477,9 @@ func max(a, b int) int {
 	return b
 }
 
-// DiffKeyGroups returns the list of diffs found in two sops.keyGroup slices
-func DiffKeyGroups(ours, theirs []sops.KeyGroup) []Diff {
+// DiffKeyGroups compares key groups by position. If compareOrder is true, it
+// also reports a reorder within any key type whose membership is unchanged.
+func DiffKeyGroups(ours, theirs []sops.KeyGroup, compareOrder bool) []Diff {
 	var diffs []Diff
 	for i := 0; i < max(len(ours), len(theirs)); i++ {
 		var diff Diff
@@ -443,15 +508,54 @@ func DiffKeyGroups(ours, theirs []sops.KeyGroup) []Diff {
 				diff.Removed = append(diff.Removed, key)
 			}
 		}
+		if compareOrder {
+			diff.OrderChanged = keyOrderChanged(ourGroup, theirGroup)
+		}
 		diffs = append(diffs, diff)
 	}
 	return diffs
+}
+
+// The stores serialize keys separately by type. Only compare order for types
+// with the same keys, including duplicates, on both sides.
+func keyOrderChanged(ours, theirs sops.KeyGroup) bool {
+	byType := func(group sops.KeyGroup) map[string][]string {
+		result := make(map[string][]string)
+		for _, key := range group {
+			kind := key.TypeToIdentifier()
+			result[kind] = append(result[kind], key.ToString())
+		}
+		return result
+	}
+	ourOrder, theirOrder := byType(ours), byType(theirs)
+keyTypes:
+	for kind, ourKeys := range ourOrder {
+		theirKeys := theirOrder[kind]
+		if len(ourKeys) != len(theirKeys) || slices.Equal(ourKeys, theirKeys) {
+			continue
+		}
+		counts := make(map[string]int, len(ourKeys))
+		for _, key := range ourKeys {
+			counts[key]++
+		}
+		for _, key := range theirKeys {
+			counts[key]--
+			if counts[key] < 0 {
+				continue keyTypes
+			}
+		}
+		return true
+	}
+	return false
 }
 
 // PrettyPrintDiffs prints a slice of Diff objects to stdout
 func PrettyPrintDiffs(diffs []Diff) {
 	for i, diff := range diffs {
 		color.New(color.Underline).Printf("Group %d\n", i+1)
+		if diff.OrderChanged {
+			fmt.Println("    Key order changed")
+		}
 		for _, c := range diff.Common {
 			fmt.Printf("    %s\n", c.ToString())
 		}
@@ -476,4 +580,79 @@ func PrettyPrintShamirDiff(oldValue, newValue int) {
 			color.New(color.FgRed).Printf("--- shamir_threshold: %d\n", oldValue)
 		}
 	}
+}
+
+// Open/create a file with noClober and outputMode settings.
+func create(path string, noClobber bool, outputMode string) (*os.File, error) {
+	if outputMode == "" {
+		outputMode = DefaultOutputMode
+	}
+
+	// These are the default values os.Create() passes to os.OpenFile()
+	flags := os.O_RDWR | os.O_CREATE | os.O_TRUNC
+	mode := os.FileMode(0666)
+
+	// Consider noClobber and outputMode
+	if noClobber {
+		flags = os.O_RDWR | os.O_CREATE | os.O_EXCL
+	}
+	if !noClobber && outputMode == OutputModeOwnerAlways {
+		flags = os.O_RDWR | os.O_CREATE
+	}
+	if outputMode == OutputModeOwnerCreate || outputMode == OutputModeOwnerAlways {
+		mode = 0600
+	}
+
+	file, err := os.OpenFile(path, flags, mode)
+	if err != nil {
+		return nil, err
+	}
+
+	if !noClobber && outputMode == OutputModeOwnerAlways {
+		err = file.Chmod(0600)
+		if err != nil {
+			file.Close()
+			return nil, fmt.Errorf("Cannot change permissions of file %s to user-only: %w", path, err)
+		}
+		err = file.Truncate(0)
+		if err != nil {
+			file.Close()
+			return nil, fmt.Errorf("Cannot truncate file %s: %w", path, err)
+		}
+	}
+
+	return file, nil
+}
+
+// Write to an existing file in-place considering outputMode.
+func WriteFileInplace(path string, content []byte, outputMode string) error {
+	file, err := create(path, false, outputMode)
+	if err != nil {
+		return NewExitError(fmt.Sprintf("Could not open in-place file for writing: %s", err), codes.CouldNotWriteOutputFile)
+	}
+	defer file.Close()
+	_, err = file.Write(content)
+	if err != nil {
+		return fmt.Errorf("error writing to file: %s", err)
+	}
+	return nil
+}
+
+// Write to a file, if path is not empty, or to stdout. When writing to a file,
+// consider noClobber and outputMode.
+func WriteFileOrStdout(path string, content []byte, noClobber bool, outputMode string) error {
+	outputFile := os.Stdout
+	if path != "" {
+		file, err := create(path, noClobber, outputMode)
+		if err != nil {
+			return NewExitError(fmt.Sprintf("Could not open output file for writing: %s", err), codes.CouldNotWriteOutputFile)
+		}
+		defer file.Close()
+		outputFile = file
+	}
+	_, err := outputFile.Write(content)
+	if err != nil {
+		return fmt.Errorf("error writing to file: %s", err)
+	}
+	return nil
 }

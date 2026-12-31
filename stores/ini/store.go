@@ -2,7 +2,7 @@ package ini //import "github.com/getsops/sops/v3/stores/ini"
 
 import (
 	"bytes"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -26,14 +26,24 @@ func (store *Store) Name() string {
 }
 
 func (store Store) encodeTree(branches sops.TreeBranches) ([]byte, error) {
-	iniFile := ini.Empty(ini.LoadOptions{AllowNonUniqueSections: true})
+	iniFile := ini.Empty(ini.LoadOptions{
+		AllowNonUniqueSections: true,
+		AllowShadows:           true,
+		// Keep identical repeated values too; they are separate INI entries.
+		AllowDuplicateShadowValues: true,
+		PreserveEmptyShadowValues:  true,
+	})
 	iniFile.DeleteSection(ini.DefaultSection)
 	for _, branch := range branches {
 		for _, item := range branch {
 			if _, ok := item.Key.(sops.Comment); ok {
 				continue
 			}
-			section, err := iniFile.NewSection(item.Key.(string))
+			sectionName, ok := item.Key.(string)
+			if !ok {
+				return nil, fmt.Errorf("cannot use non-string section names in INI files; offending key %q", item.Key)
+			}
+			section, err := iniFile.NewSection(sectionName)
 			if err != nil {
 				return nil, fmt.Errorf("Error encoding section %s: %s", item.Key, err)
 			}
@@ -42,50 +52,81 @@ func (store Store) encodeTree(branches sops.TreeBranches) ([]byte, error) {
 				return nil, fmt.Errorf("Error encoding section: Section values should always be TreeBranches")
 			}
 
-			first := 0
-			if len(itemTree) > 0 {
-				if sectionComment, ok := itemTree[0].Key.(sops.Comment); ok {
-					section.Comment = sectionComment.Value
-					first = 1
-				}
-			}
-
 			var lastItem *ini.Key
-			for i := first; i < len(itemTree); i++ {
-				keyVal := itemTree[i]
+			lastItemHasComment := false
+			for _, keyVal := range itemTree {
 				if comment, ok := keyVal.Key.(sops.Comment); ok {
 					if lastItem != nil {
-						lastItem.Comment = comment.Value
+						if lastItemHasComment {
+							lastItem.Comment += "\n"
+						}
+						lastItem.Comment += iniComment(comment.Value)
+						lastItemHasComment = true
+					} else {
+						if lastItemHasComment {
+							section.Comment += "\n"
+						}
+						section.Comment += iniComment(comment.Value)
+						lastItemHasComment = true
 					}
+				} else if keyVal.Value == nil {
+					return nil, fmt.Errorf("cannot use null values in INI file; offending key %s", keyVal.Key)
+				} else if stores.IsComplexValue(keyVal.Value) {
+					return nil, fmt.Errorf("cannot use complex value in INI file; offending key %s", keyVal.Key)
 				} else {
-					lastItem, err = section.NewKey(keyVal.Key.(string), stores.ValToString(keyVal.Value))
+					key, ok := keyVal.Key.(string)
+					if !ok {
+						return nil, fmt.Errorf("cannot use non-string keys in INI files; offending key %q", keyVal.Key)
+					}
+					lastItem, err = section.NewKey(key, stores.ValToString(keyVal.Value))
 					if err != nil {
 						return nil, fmt.Errorf("Error encoding key: %s", err)
 					}
+					lastItemHasComment = false
 				}
 			}
 		}
 	}
 	var buffer bytes.Buffer
-	iniFile.WriteTo(&buffer)
+	if _, err := iniFile.WriteTo(&buffer); err != nil {
+		return nil, fmt.Errorf("Error writing INI file: %w", err)
+	}
 	return buffer.Bytes(), nil
 }
 
+// iniComment prepares a comment for the INI library. When writing, the
+// library looks at the first character of every comment line, and panics if a
+// line is empty. Such lines show up for example when a comment block starts
+// with a line that only has a comment character, like ';'.
+func iniComment(comment string) string {
+	lines := strings.Split(comment, ini.LineBreak)
+	for i, line := range lines {
+		if line == "" {
+			lines[i] = ";"
+		} else if i == 0 {
+			lines[i] = "; " + line
+		}
+	}
+	return strings.Join(lines, ini.LineBreak)
+}
+
 func (store Store) stripCommentChar(comment string) string {
+	// Remove comment character + a single optional space.
 	if strings.HasPrefix(comment, ";") {
-		comment = strings.TrimLeft(comment, "; ")
+		comment = strings.TrimPrefix(strings.TrimPrefix(comment, ";"), " ")
 	} else if strings.HasPrefix(comment, "#") {
-		comment = strings.TrimLeft(comment, "# ")
+		comment = strings.TrimPrefix(strings.TrimPrefix(comment, "#"), " ")
 	}
 	return comment
 }
 
-func (store Store) iniFromTreeBranches(branches sops.TreeBranches) ([]byte, error) {
-	return store.encodeTree(branches)
-}
-
 func (store Store) treeBranchesFromIni(in []byte) (sops.TreeBranches, error) {
-	iniFile, err := ini.LoadSources(ini.LoadOptions{AllowNonUniqueSections: true}, in)
+	iniFile, err := ini.LoadSources(ini.LoadOptions{
+		AllowNonUniqueSections:     true,
+		AllowShadows:               true,
+		AllowDuplicateShadowValues: true,
+		PreserveEmptyShadowValues:  true,
+	}, in)
 	if err != nil {
 		return nil, err
 	}
@@ -107,24 +148,30 @@ func (store Store) treeItemFromSection(section *ini.Section) (sops.TreeItem, err
 	var items sops.TreeBranch
 
 	if section.Comment != "" {
-		items = append(items, sops.TreeItem{
-			Key: sops.Comment{
-				Value: store.stripCommentChar(section.Comment),
-			},
-			Value: nil,
-		})
-	}
-
-	for _, key := range section.Keys() {
-		item := sops.TreeItem{Key: key.Name(), Value: key.Value()}
-		items = append(items, item)
-		if key.Comment != "" {
+		for _, line := range strings.Split(section.Comment, ini.LineBreak) {
 			items = append(items, sops.TreeItem{
 				Key: sops.Comment{
-					Value: store.stripCommentChar(key.Comment),
+					Value: store.stripCommentChar(line),
 				},
 				Value: nil,
 			})
+		}
+	}
+
+	for _, key := range section.Keys() {
+		for _, value := range key.ValueWithShadows() {
+			item := sops.TreeItem{Key: key.Name(), Value: value}
+			items = append(items, item)
+		}
+		if key.Comment != "" {
+			for _, line := range strings.Split(key.Comment, ini.LineBreak) {
+				items = append(items, sops.TreeItem{
+					Key: sops.Comment{
+						Value: store.stripCommentChar(line),
+					},
+					Value: nil,
+				})
+			}
 		}
 	}
 	sectionItem.Value = items
@@ -174,25 +221,41 @@ func (store *Store) EmitEncryptedFile(in sops.Tree) ([]byte, error) {
 
 // EmitPlainFile returns the plaintext INI file bytes corresponding to a sops.TreeBranches object
 func (store *Store) EmitPlainFile(in sops.TreeBranches) ([]byte, error) {
-	out, err := store.iniFromTreeBranches(in)
+	// An extracted section only has keys. Write them without a section name.
+	if len(in) == 1 && !hasSection(in[0]) {
+		in = sops.TreeBranches{{{Key: ini.DefaultSection, Value: in[0]}}}
+	}
+	out, err := store.encodeTree(in)
 	if err != nil {
 		return nil, fmt.Errorf("Error marshaling to INI: %s", err)
 	}
 	return out, nil
 }
 
-func (store Store) encodeValue(v interface{}) ([]byte, error) {
-	switch v := v.(type) {
-	case sops.TreeBranches:
-		return store.encodeTree(v)
-	default:
-		return json.Marshal(v)
+func hasSection(branch sops.TreeBranch) bool {
+	for _, item := range branch {
+		if _, ok := item.Value.(sops.TreeBranch); ok {
+			return true
+		}
 	}
+	return false
 }
 
 // EmitValue returns a single value encoded in a generic interface{} as bytes
 func (store *Store) EmitValue(v interface{}) ([]byte, error) {
-	return store.encodeValue(v)
+	switch v := v.(type) {
+	case sops.TreeBranches:
+		return store.encodeTree(v)
+	case sops.TreeBranch:
+		return store.encodeTree(sops.TreeBranches{v})
+	case nil:
+		return nil, errors.New("the INI store does not support nil/null values")
+	default:
+		if stores.IsComplexValue(v) {
+			return nil, fmt.Errorf("the INI store only supports emitting simple values, got %T", v)
+		}
+		return []byte(stores.ValToString(v)), nil
+	}
 }
 
 // EmitExample returns the plaintext INI file bytes corresponding to the SimpleTree example

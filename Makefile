@@ -7,7 +7,9 @@ PROJECT_DIR         := $(shell dirname $(abspath $(lastword $(MAKEFILE_LIST))))
 BIN_DIR             := $(PROJECT_DIR)/bin
 
 GO                  := GOPROXY=https://proxy.golang.org go
+GOPATH				:= $(shell go env GOPATH)
 GO_TEST_FLAGS       ?= -race -coverprofile=profile.out -covermode=atomic
+GO_BIN_DIR			:= $(GOPATH)/bin
 
 GITHUB_REPOSITORY   ?= github.com/getsops/sops
 
@@ -37,9 +39,14 @@ all: test vet generate install functional-tests
 .PHONY: origin-build
 origin-build: test vet generate install functional-tests-all
 
+.PHONY: build
+build: vendor
+	$(GO) build -o $(BIN_DIR)/sops github.com/getsops/sops/v3/cmd/sops
+
 .PHONY: install
-install:
-	$(GO) install github.com/getsops/sops/v3/cmd/sops
+install: build
+	mkdir -p $(GO_BIN_DIR)
+	install $(BIN_DIR)/sops $(GO_BIN_DIR)
 
 .PHONY: staticcheck
 staticcheck: install-staticcheck
@@ -73,7 +80,7 @@ checkmd: $(MD_FILES)
 .PHONY: test
 test: vendor
 	gpg --import pgp/sops_functional_tests_key.asc 2>&1 1>/dev/null || exit 0
-	unset SOPS_AGE_KEY; unset SOPS_AGE_KEY_FILE; unset SOPS_AGE_KEY_CMD; unset SOPS_AGE_RECIPIENT; unset SOPS_AGE_SSH_PRIVATE_KEY_FILE; unset SOPS_AGE_SSH_PRIVATE_KEY_CMD; LANG=en_US.UTF-8 $(GO) test $(GO_TEST_FLAGS) ./...
+	unset SOPS_AGE_KEY; unset SOPS_AGE_KEY_FILE; unset SOPS_AGE_KEY_CMD; unset SOPS_AGE_RECIPIENT; unset SOPS_AGE_SSH_PRIVATE_KEY_FILE; unset SOPS_AGE_SSH_PRIVATE_KEY_CMD; AGE_PQC_REQUIRED=ALLOW_INSECURE LANG=en_US.UTF-8 $(GO) test $(GO_TEST_FLAGS) ./...
 
 .PHONY: showcoverage
 showcoverage: test

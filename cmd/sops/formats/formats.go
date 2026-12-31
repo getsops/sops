@@ -1,6 +1,9 @@
 package formats
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+)
 
 // Format is an enum type
 type Format int
@@ -75,4 +78,17 @@ func FormatForPathOrString(path, format string) Format {
 		formatFmt = FormatForPath(path)
 	}
 	return formatFmt
+}
+
+// FormatOrErrorForPathOrString is similar to FormatForPathOrString, but returns
+// an error if format is neither empty nor a supported format.
+func FormatOrErrorForPathOrString(path, format string) (Format, error) {
+	if format == "" {
+		return FormatForPath(path), nil
+	}
+	formatFmt, found := stringToFormat[format]
+	if !found {
+		return Binary, fmt.Errorf("unsupported type %q, must be one of binary, dotenv, ini, json, or yaml", format)
+	}
+	return formatFmt, nil
 }

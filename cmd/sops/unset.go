@@ -10,14 +10,15 @@ import (
 )
 
 type unsetOpts struct {
-	Cipher          sops.Cipher
-	InputStore      sops.Store
-	OutputStore     sops.Store
-	InputPath       string
-	IgnoreMAC       bool
-	TreePath        []interface{}
-	KeyServices     []keyservice.KeyServiceClient
-	DecryptionOrder []string
+	Cipher                    sops.Cipher
+	InputStore                sops.Store
+	OutputStore               sops.Store
+	InputPath                 string
+	IgnoreMAC                 bool
+	TreePath                  []interface{}
+	KeyServices               []keyservice.KeyServiceClient
+	DecryptionOrder           []string
+	AcceptUnencryptedComments bool
 }
 
 func unset(opts unsetOpts) ([]byte, error) {
@@ -35,11 +36,12 @@ func unset(opts unsetOpts) ([]byte, error) {
 
 	// Decrypt the file
 	dataKey, err := common.DecryptTree(common.DecryptTreeOpts{
-		Cipher:          opts.Cipher,
-		IgnoreMac:       opts.IgnoreMAC,
-		Tree:            tree,
-		KeyServices:     opts.KeyServices,
-		DecryptionOrder: opts.DecryptionOrder,
+		Cipher:                    opts.Cipher,
+		IgnoreMac:                 opts.IgnoreMAC,
+		Tree:                      tree,
+		KeyServices:               opts.KeyServices,
+		DecryptionOrder:           opts.DecryptionOrder,
+		AcceptUnencryptedComments: opts.AcceptUnencryptedComments,
 	})
 	if err != nil {
 		return nil, err

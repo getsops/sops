@@ -3,6 +3,7 @@ package main // import "github.com/getsops/sops/v3/cmd/sops"
 import (
 	"context"
 	encodingjson "encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -10,7 +11,6 @@ import (
 	"os"
 	osExec "os/exec"
 	"path/filepath"
-	"reflect"
 	"strconv"
 	"strings"
 
@@ -33,7 +33,7 @@ import (
 	publishcmd "github.com/getsops/sops/v3/cmd/sops/subcommand/publish"
 	"github.com/getsops/sops/v3/cmd/sops/subcommand/updatekeys"
 	"github.com/getsops/sops/v3/config"
-	"github.com/getsops/sops/v3/fsio"
+	"github.com/getsops/sops/v3/cache"
 	"github.com/getsops/sops/v3/gcpkms"
 	"github.com/getsops/sops/v3/hckms"
 	"github.com/getsops/sops/v3/hcvault"
@@ -60,6 +60,14 @@ func init() {
 	log = logging.NewLogger("CMD")
 }
 
+func concatFlags(slicesOfFlags ...[]cli.Flag) []cli.Flag {
+	var result []cli.Flag
+	for _, flags := range slicesOfFlags {
+		result = append(result, flags...)
+	}
+	return result
+}
+
 func warnMoreThanOnePositionalArgument(c *cli.Context) {
 	if c.NArg() > 1 {
 		log.Warn("More than one positional argument provided. Only the first one will be used!")
@@ -75,8 +83,42 @@ func warnMoreThanOnePositionalArgument(c *cli.Context) {
 	}
 }
 
+func warnGlobalFlagsShadowedBySubcommand(c *cli.Context) {
+	for _, flag := range c.Command.Flags {
+		name := strings.TrimSpace(strings.SplitN(flag.GetName(), ",", 2)[0])
+		if name == "verbose" || name == "mac-only-encrypted" {
+			continue
+		}
+		if c.GlobalIsSet(name) && !c.IsSet(name) {
+			log.Warn(fmt.Sprintf("--%s is ignored when specified before the %s subcommand. Note that this will become an error in a future version.", name, c.Command.Name))
+		}
+	}
+}
+
+func checkFileFlags(noClobber bool, outputMode string, inplace bool, hasOutput bool) error {
+	if outputMode != "" && outputMode != common.OutputModeDefault && outputMode != common.OutputModeOwnerCreate && outputMode != common.OutputModeOwnerAlways {
+		return fmt.Errorf("--output-mode must be set to '%s', '%s', or '%s' (without the quotes), got %q", common.OutputModeDefault, common.OutputModeOwnerCreate, common.OutputModeOwnerAlways, outputMode)
+	}
+	if inplace && noClobber {
+		return errors.New("--no-clobber cannot be used with --in-place")
+	}
+	if !hasOutput && !inplace && noClobber {
+		return errors.New("--no-clobber cannot be used when writing to stdout")
+	}
+	if !hasOutput && !inplace && outputMode != "" {
+		return errors.New("--output-mode cannot be used when writing to stdout")
+	}
+	return nil
+}
+
 func main() {
-	defer fsio.ClearCache()
+	cache.Enable()
+	defer cache.Clear()
+	logrus.RegisterExitHandler(cache.Clear)
+	cli.OsExiter = func(exitCode int) {
+		cache.Clear()
+		os.Exit(exitCode)
+	}
 
 	cli.VersionPrinter = version.PrintVersion
 	app := cli.NewApp()
@@ -84,14 +126,61 @@ func main() {
 	keyserviceFlags := []cli.Flag{
 		cli.BoolTFlag{
 			Name:   "enable-local-keyservice",
-			Usage:  "use local key service",
+			Usage:  "use local key service (option defaults to true, need to explicitly set to false to disable)",
 			EnvVar: "SOPS_ENABLE_LOCAL_KEYSERVICE",
 		},
 		cli.StringSliceFlag{
 			Name:   "keyservice",
-			Usage:  "Specify the key services to use in addition to the local one. Can be specified more than once. Syntax: protocol://address. Example: tcp://myserver.com:5000",
+			Usage:  "Specify the key services to use in addition to the local one. Can be specified more than once. Syntax: protocol://address. Example: unix:///home/myuser/sops.sock",
 			EnvVar: "SOPS_KEYSERVICE",
 		},
+	}
+	acceptUnencryptedCommentsFlags := []cli.Flag{
+		cli.BoolTFlag{
+			Name:  "accept-unencrypted-comments",
+			Usage: "Whether to accept unencrypted comments in SOPS encrypted files. Unencrypted comments should only be present if the file was edited after encryption, or when encrypted was performed by a legacy SOPS (2.x or 1.x) version. (defeault: true. set to false to disable)",
+		},
+	}
+	encryptionFlags := []cli.Flag{
+		cli.StringFlag{
+			Name:  "unencrypted-suffix",
+			Usage: "override the unencrypted key suffix.",
+		},
+		cli.StringFlag{
+			Name:  "encrypted-suffix",
+			Usage: "override the encrypted key suffix. When empty, all keys will be encrypted, unless otherwise marked with unencrypted-suffix.",
+		},
+		cli.StringFlag{
+			Name:  "unencrypted-regex",
+			Usage: "set the unencrypted key regex. When specified, only keys matching the regex will be left unencrypted.",
+		},
+		cli.StringFlag{
+			Name:  "encrypted-regex",
+			Usage: "set the encrypted key regex. When specified, only keys matching the regex will be encrypted.",
+		},
+		cli.StringFlag{
+			Name:  "unencrypted-comment-regex",
+			Usage: "set the unencrypted comment suffix. When specified, only keys that have comment matching the regex will be left unencrypted.",
+		},
+		cli.StringFlag{
+			Name:  "encrypted-comment-regex",
+			Usage: "set the encrypted comment suffix. When specified, only keys that have comment matching the regex will be encrypted.",
+		},
+		cli.BoolFlag{
+			Name:  "mac-only-encrypted",
+			Usage: "compute MAC only over values which end up encrypted",
+		},
+	}
+	outputMode := cli.StringFlag{
+		Name:  "output-mode",
+		Usage: fmt.Sprintf("File permissions to use for written files. Use '%s' for keeping the permissions on existing files and using umask for new files. Use '%s' to limit access to the current user for new files. Use '%s' to limit access to the current user for new and existing files. The current default is '%s'.", common.OutputModeDefault, common.OutputModeOwnerCreate, common.OutputModeOwnerAlways, common.DefaultOutputMode),
+	}
+	outputFileFlags := []cli.Flag{
+		cli.BoolFlag{
+			Name:  "no-clobber",
+			Usage: "Fail instead of overwriting files that already exist",
+		},
+		outputMode,
 	}
 	app.Name = "sops"
 	app.Usage = "sops - encrypted file editor with AWS KMS, GCP KMS, HuaweiCloud KMS, Azure Key Vault, age, and GPG support"
@@ -172,6 +261,7 @@ func main() {
 					Name:  "bash",
 					Usage: fmt.Sprintf("Generate bash completions. To load completions: `$ source <(%s completion bash)`", app.Name),
 					Action: func(c *cli.Context) error {
+						warnGlobalFlagsShadowedBySubcommand(c)
 						fmt.Fprint(c.App.Writer, GenBashCompletion(app.Name))
 						return nil
 					},
@@ -180,6 +270,7 @@ func main() {
 					Name:  "zsh",
 					Usage: fmt.Sprintf("Generate zsh completions. To load completions: `$ source <(%s completion zsh)`", app.Name),
 					Action: func(c *cli.Context) error {
+						warnGlobalFlagsShadowedBySubcommand(c)
 						fmt.Fprint(c.App.Writer, GenZshCompletion(app.Name))
 						return nil
 					},
@@ -189,7 +280,7 @@ func main() {
 			Name:      "exec-env",
 			Usage:     "execute a command with decrypted values inserted into the environment",
 			ArgsUsage: "[file to decrypt] [command to run]",
-			Flags: append([]cli.Flag{
+			Flags: concatFlags([]cli.Flag{
 				cli.BoolFlag{
 					Name:  "background",
 					Usage: "background the process and don't wait for it to complete (DEPRECATED)",
@@ -207,12 +298,17 @@ func main() {
 					Usage: "run command in the current process instead of in a child process",
 				},
 				cli.StringFlag{
+					Name:  "input-type",
+					Usage: "currently ini, json, yaml, dotenv and binary are supported. If not set, sops will use the file's extension to determine the type",
+				},
+				cli.StringFlag{
 					Name:   "decryption-order",
 					Usage:  "comma separated list of decryption key types",
 					EnvVar: "SOPS_DECRYPTION_ORDER",
 				},
-			}, keyserviceFlags...),
+			}, keyserviceFlags, acceptUnencryptedCommentsFlags),
 			Action: func(c *cli.Context) error {
+				warnGlobalFlagsShadowedBySubcommand(c)
 				if c.NArg() != 2 {
 					return common.NewExitError(fmt.Errorf("error: missing file to decrypt"), codes.ErrorGeneric)
 				}
@@ -232,13 +328,14 @@ func main() {
 					return toExitError(err)
 				}
 				opts := decryptOpts{
-					OutputStore:     &dotenv.Store{},
-					InputStore:      inputStore,
-					InputPath:       fileName,
-					Cipher:          aes.NewCipher(),
-					KeyServices:     svcs,
-					DecryptionOrder: order,
-					IgnoreMAC:       c.Bool("ignore-mac"),
+					OutputStore:               &dotenv.Store{},
+					InputStore:                inputStore,
+					InputPath:                 fileName,
+					Cipher:                    aes.NewCipher(),
+					KeyServices:               svcs,
+					DecryptionOrder:           order,
+					IgnoreMAC:                 false,
+					AcceptUnencryptedComments: c.Bool("accept-unencrypted-comments"),
 				}
 
 				if c.Bool("background") {
@@ -261,6 +358,9 @@ func main() {
 					}
 					if _, ok := item.Key.(sops.Comment); ok {
 						continue
+					}
+					if item.Value == nil {
+						return cli.NewExitError(fmt.Errorf("cannot use null values in environment; offending key %s", item.Key), codes.ErrorGeneric)
 					}
 					key, ok := item.Key.(string)
 					if !ok {
@@ -295,7 +395,7 @@ func main() {
 			Name:      "exec-file",
 			Usage:     "execute a command with the decrypted contents as a temporary file",
 			ArgsUsage: "[file to decrypt] [command to run]",
-			Flags: append([]cli.Flag{
+			Flags: concatFlags([]cli.Flag{
 				cli.BoolFlag{
 					Name:  "background",
 					Usage: "background the process and don't wait for it to complete (DEPRECATED)",
@@ -325,8 +425,9 @@ func main() {
 					Usage:  "comma separated list of decryption key types",
 					EnvVar: "SOPS_DECRYPTION_ORDER",
 				},
-			}, keyserviceFlags...),
+			}, keyserviceFlags, acceptUnencryptedCommentsFlags),
 			Action: func(c *cli.Context) error {
+				warnGlobalFlagsShadowedBySubcommand(c)
 				if c.NArg() != 2 {
 					return common.NewExitError(fmt.Errorf("error: missing file to decrypt"), codes.ErrorGeneric)
 				}
@@ -350,13 +451,14 @@ func main() {
 					return toExitError(err)
 				}
 				opts := decryptOpts{
-					OutputStore:     outputStore,
-					InputStore:      inputStore,
-					InputPath:       fileName,
-					Cipher:          aes.NewCipher(),
-					KeyServices:     svcs,
-					DecryptionOrder: order,
-					IgnoreMAC:       c.Bool("ignore-mac"),
+					OutputStore:               outputStore,
+					InputStore:                inputStore,
+					InputPath:                 fileName,
+					Cipher:                    aes.NewCipher(),
+					KeyServices:               svcs,
+					DecryptionOrder:           order,
+					IgnoreMAC:                 false,
+					AcceptUnencryptedComments: c.Bool("accept-unencrypted-comments"),
 				}
 
 				output, err := decrypt(opts)
@@ -386,7 +488,7 @@ func main() {
 			Name:      "publish",
 			Usage:     "Publish sops file or directory to a configured destination",
 			ArgsUsage: `file`,
-			Flags: append([]cli.Flag{
+			Flags: concatFlags([]cli.Flag{
 				cli.BoolFlag{
 					Name:  "yes, y",
 					Usage: `pre-approve all changes and run non-interactively`,
@@ -408,8 +510,9 @@ func main() {
 					Usage:  "comma separated list of decryption key types",
 					EnvVar: "SOPS_DECRYPTION_ORDER",
 				},
-			}, keyserviceFlags...),
+			}, keyserviceFlags, acceptUnencryptedCommentsFlags),
 			Action: func(c *cli.Context) error {
+				warnGlobalFlagsShadowedBySubcommand(c)
 				if c.Bool("verbose") || c.GlobalBool("verbose") {
 					logging.SetLevel(logrus.DebugLevel)
 				}
@@ -439,27 +542,35 @@ func main() {
 				if err != nil {
 					return toExitError(err)
 				}
+				files, skipped := 0, 0
 				err = filepath.Walk(path, func(subPath string, info os.FileInfo, err error) error {
 					if err != nil {
 						return toExitError(err)
 					}
 					if !info.IsDir() {
+						files++
 						inputStore, err := inputStore(c, subPath)
 						if err != nil {
 							return toExitError(err)
 						}
 						err = publishcmd.Run(publishcmd.Opts{
-							ConfigPath:      configPath,
-							InputPath:       subPath,
-							RootPath:        path,
-							Cipher:          aes.NewCipher(),
-							KeyServices:     keyservices(c),
-							DecryptionOrder: order,
-							InputStore:      inputStore,
-							Interactive:     !c.Bool("yes"),
-							OmitExtensions:  c.Bool("omit-extensions"),
-							Recursive:       c.Bool("recursive"),
+							ConfigPath:                configPath,
+							InputPath:                 subPath,
+							RootPath:                  path,
+							Cipher:                    aes.NewCipher(),
+							KeyServices:               keyservices(c),
+							DecryptionOrder:           order,
+							InputStore:                inputStore,
+							Interactive:               !c.Bool("yes"),
+							OmitExtensions:            c.Bool("omit-extensions"),
+							Recursive:                 c.Bool("recursive"),
+							AcceptUnencryptedComments: c.Bool("accept-unencrypted-comments"),
 						})
+						if c.Bool("recursive") && errors.Is(err, config.ErrNoMatchingDestination) {
+							fmt.Fprintf(os.Stderr, "Skipping %s: no matching destination rule\n", subPath)
+							skipped++
+							return nil
+						}
 						if cliErr, ok := err.(*cli.ExitError); ok && cliErr != nil {
 							return cliErr
 						} else if err != nil {
@@ -470,6 +581,13 @@ func main() {
 				})
 				if err != nil {
 					return toExitError(err)
+				}
+				if skipped > 0 {
+					msg := fmt.Sprintf("Error: skipped %d of %d files with no matching destination rule", skipped, files)
+					if skipped == files {
+						msg = "Error: skipped all files, no destination rule matches any of them"
+					}
+					return common.NewExitError(msg, codes.NoMatchingDestinationRule)
 				}
 				return nil
 			},
@@ -485,12 +603,12 @@ func main() {
 				},
 				cli.StringFlag{
 					Name:  "address, addr",
-					Usage: "address to listen on, e.g. '127.0.0.1:5000' or '/tmp/sops.sock'",
+					Usage: "address to listen on, e.g. '127.0.0.1:5000' or '/home/myuser/sops.sock'",
 					Value: "127.0.0.1:5000",
 				},
 				cli.BoolFlag{
 					Name:  "prompt",
-					Usage: "Prompt user to confirm every incoming request",
+					Usage: "Prompt user to confirm before returning the result of a successful encryption or decryption operation",
 				},
 				cli.BoolFlag{
 					Name:  "verbose",
@@ -498,6 +616,7 @@ func main() {
 				},
 			},
 			Action: func(c *cli.Context) error {
+				warnGlobalFlagsShadowedBySubcommand(c)
 				if c.Bool("verbose") || c.GlobalBool("verbose") {
 					logging.SetLevel(logrus.DebugLevel)
 				}
@@ -524,6 +643,7 @@ func main() {
 				},
 			},
 			Action: func(c *cli.Context) error {
+				warnGlobalFlagsShadowedBySubcommand(c)
 				if c.NArg() < 1 {
 					return common.NewExitError("Error: no file specified", codes.NoFileSpecified)
 				}
@@ -560,7 +680,7 @@ func main() {
 				{
 					Name:  "add",
 					Usage: "add a new group to a SOPS file",
-					Flags: append([]cli.Flag{
+					Flags: concatFlags([]cli.Flag{
 						cli.StringFlag{
 							Name:  "file, f",
 							Usage: "the file to add the group to",
@@ -609,52 +729,25 @@ func main() {
 							Name:  "encryption-context",
 							Usage: "comma separated list of KMS encryption context key:value pairs",
 						},
-					}, keyserviceFlags...),
+						cli.StringFlag{
+							Name:   "decryption-order",
+							Usage:  "comma separated list of decryption key types",
+							EnvVar: "SOPS_DECRYPTION_ORDER",
+						},
+						outputMode,
+					}, keyserviceFlags),
 					Action: func(c *cli.Context) error {
-						pgpFps := c.StringSlice("pgp")
-						kmsArns := c.StringSlice("kms")
-						gcpKmses := c.StringSlice("gcp-kms")
-						vaultURIs := c.StringSlice("hc-vault-transit")
-						azkvs := c.StringSlice("azure-kv")
-						ageRecipients := c.StringSlice("age")
+						warnGlobalFlagsShadowedBySubcommand(c)
+						err := checkFileFlags(false, c.String("output-mode"), c.Bool("in-place"), false)
+						if err != nil {
+							return toExitError(err)
+						}
 						if c.NArg() != 0 {
 							return common.NewExitError(fmt.Errorf("error: no positional arguments allowed"), codes.ErrorGeneric)
 						}
-						var group sops.KeyGroup
-						for _, fp := range pgpFps {
-							group = append(group, pgp.NewMasterKeyFromFingerprint(fp))
-						}
-						for _, arn := range kmsArns {
-							group = append(group, kms.NewMasterKeyFromArn(arn, kms.ParseKMSContext(c.String("encryption-context")), c.String("aws-profile")))
-						}
-						for _, kms := range gcpKmses {
-							group = append(group, gcpkms.NewMasterKeyFromResourceID(kms))
-						}
-						for _, uri := range vaultURIs {
-							k, err := hcvault.NewMasterKeyFromURI(uri)
-							if err != nil {
-								log.WithError(err).Error("Failed to add key")
-								continue
-							}
-							group = append(group, k)
-						}
-						for _, url := range azkvs {
-							k, err := azkv.NewMasterKeyFromURL(url)
-							if err != nil {
-								log.WithError(err).Error("Failed to add key")
-								continue
-							}
-							group = append(group, k)
-						}
-						for _, recipient := range ageRecipients {
-							keys, err := age.MasterKeysFromRecipients(recipient)
-							if err != nil {
-								log.WithError(err).Error("Failed to add key")
-								continue
-							}
-							for _, key := range keys {
-								group = append(group, key)
-							}
+						group, err := keyGroupToAdd(c)
+						if err != nil {
+							return toExitError(err)
 						}
 						inputStore, err := inputStore(c, c.String("file"))
 						if err != nil {
@@ -664,21 +757,27 @@ func main() {
 						if err != nil {
 							return toExitError(err)
 						}
+						order, err := decryptionOrder(c.String("decryption-order"))
+						if err != nil {
+							return toExitError(err)
+						}
 						return groups.Add(groups.AddOpts{
-							InputPath:      c.String("file"),
-							InPlace:        c.Bool("in-place"),
-							InputStore:     inputStore,
-							OutputStore:    outputStore,
-							Group:          group,
-							GroupThreshold: c.Int("shamir-secret-sharing-threshold"),
-							KeyServices:    keyservices(c),
+							InputPath:       c.String("file"),
+							InPlace:         c.Bool("in-place"),
+							InputStore:      inputStore,
+							OutputStore:     outputStore,
+							Group:           group,
+							GroupThreshold:  c.Int("shamir-secret-sharing-threshold"),
+							KeyServices:     keyservices(c),
+							DecryptionOrder: order,
+							OutputMode:      c.String("output-mode"),
 						})
 					},
 				},
 				{
 					Name:  "delete",
 					Usage: "delete a key group from a SOPS file",
-					Flags: append([]cli.Flag{
+					Flags: concatFlags([]cli.Flag{
 						cli.StringFlag{
 							Name:  "file, f",
 							Usage: "the file to add the group to",
@@ -691,10 +790,21 @@ func main() {
 							Name:  "shamir-secret-sharing-threshold",
 							Usage: "the number of master keys required to retrieve the data key with shamir",
 						},
-					}, keyserviceFlags...),
+						cli.StringFlag{
+							Name:   "decryption-order",
+							Usage:  "comma separated list of decryption key types",
+							EnvVar: "SOPS_DECRYPTION_ORDER",
+						},
+						outputMode,
+					}, keyserviceFlags),
 					ArgsUsage: `[index]`,
 
 					Action: func(c *cli.Context) error {
+						warnGlobalFlagsShadowedBySubcommand(c)
+						err := checkFileFlags(false, c.String("output-mode"), c.Bool("in-place"), false)
+						if err != nil {
+							return toExitError(err)
+						}
 						if c.NArg() != 1 {
 							return common.NewExitError(fmt.Errorf("error: exactly one positional argument (index) required"), codes.ErrorGeneric)
 						}
@@ -711,14 +821,20 @@ func main() {
 						if err != nil {
 							return toExitError(err)
 						}
+						order, err := decryptionOrder(c.String("decryption-order"))
+						if err != nil {
+							return toExitError(err)
+						}
 						return groups.Delete(groups.DeleteOpts{
-							InputPath:      c.String("file"),
-							InPlace:        c.Bool("in-place"),
-							InputStore:     inputStore,
-							OutputStore:    outputStore,
-							Group:          uint(group),
-							GroupThreshold: c.Int("shamir-secret-sharing-threshold"),
-							KeyServices:    keyservices(c),
+							InputPath:       c.String("file"),
+							InPlace:         c.Bool("in-place"),
+							InputStore:      inputStore,
+							OutputStore:     outputStore,
+							Group:           uint(group),
+							GroupThreshold:  c.Int("shamir-secret-sharing-threshold"),
+							KeyServices:     keyservices(c),
+							DecryptionOrder: order,
+							OutputMode:      c.String("output-mode"),
 						})
 					},
 				},
@@ -728,18 +844,36 @@ func main() {
 			Name:      "updatekeys",
 			Usage:     "update the keys of SOPS files using the config file",
 			ArgsUsage: `file`,
-			Flags: append([]cli.Flag{
+			Flags: concatFlags([]cli.Flag{
 				cli.BoolFlag{
 					Name:  "yes, y",
 					Usage: `pre-approve all changes and run non-interactively`,
+				},
+				cli.BoolFlag{
+					Name:  "ensure-config-order",
+					Usage: "also update the file when recipient order within a key type differs from the configuration",
+				},
+				cli.BoolFlag{
+					Name:  "use-config-shamir-threshold",
+					Usage: "use shamir_threshold from the configuration file if --shamir-secret-sharing-threshold is not set",
+				},
+				cli.StringFlag{
+					Name:   "decryption-order",
+					Usage:  "comma separated list of decryption key types",
+					EnvVar: "SOPS_DECRYPTION_ORDER",
 				},
 				cli.StringFlag{
 					Name:  "input-type",
 					Usage: "currently ini, json, yaml, dotenv and binary are supported. If not set, sops will use the file's extension to determine the type",
 				},
-			}, keyserviceFlags...),
+				outputMode,
+			}, keyserviceFlags),
 			Action: func(c *cli.Context) error {
-				var err error
+				warnGlobalFlagsShadowedBySubcommand(c)
+				err := checkFileFlags(false, c.String("output-mode"), false, true)
+				if err != nil {
+					return toExitError(err)
+				}
 				var configPath string
 				if c.GlobalString("config") != "" {
 					configPath = c.GlobalString("config")
@@ -752,15 +886,23 @@ func main() {
 				if c.NArg() < 1 {
 					return common.NewExitError("Error: no file specified", codes.NoFileSpecified)
 				}
+				order, err := decryptionOrder(c.String("decryption-order"))
+				if err != nil {
+					return toExitError(err)
+				}
 				failedCounter := 0
 				for _, path := range c.Args() {
 					err := updatekeys.UpdateKeys(updatekeys.Opts{
-						InputPath:       path,
-						ShamirThreshold: c.Int("shamir-secret-sharing-threshold"),
-						KeyServices:     keyservices(c),
-						Interactive:     !c.Bool("yes"),
-						ConfigPath:      configPath,
-						InputType:       c.String("input-type"),
+						InputPath:                path,
+						ShamirThreshold:          c.Int("shamir-secret-sharing-threshold"),
+						KeyServices:              keyservices(c),
+						DecryptionOrder:          order,
+						Interactive:              !c.Bool("yes"),
+						EnsureConfigOrder:        c.Bool("ensure-config-order"),
+						UseConfigShamirThreshold: c.Bool("use-config-shamir-threshold"),
+						ConfigPath:               configPath,
+						InputType:                c.String("input-type"),
+						OutputMode:               c.String("output-mode"),
 					})
 
 					if c.NArg() == 1 {
@@ -789,7 +931,7 @@ func main() {
 			Name:      "decrypt",
 			Usage:     "decrypt a file, and output the results to stdout. If no filename is provided, stdin will be used.",
 			ArgsUsage: `[file]`,
-			Flags: append([]cli.Flag{
+			Flags: concatFlags([]cli.Flag{
 				cli.BoolFlag{
 					Name:  "in-place, i",
 					Usage: "write output back to the same file instead of stdout",
@@ -804,11 +946,11 @@ func main() {
 				},
 				cli.StringFlag{
 					Name:  "input-type",
-					Usage: "currently json, yaml, dotenv and binary are supported. If not set, sops will use the file's extension to determine the type",
+					Usage: "currently json, yaml, dotenv, ini and binary are supported. If not set, sops will use the file's extension to determine the type",
 				},
 				cli.StringFlag{
 					Name:  "output-type",
-					Usage: "currently json, yaml, dotenv and binary are supported. If not set, sops will use the input file's extension to determine the output format",
+					Usage: "currently json, yaml, dotenv, ini and binary are supported. If not set, sops will use the input file's extension to determine the output format",
 				},
 				cli.BoolFlag{
 					Name:  "ignore-mac",
@@ -823,10 +965,15 @@ func main() {
 					Usage:  "comma separated list of decryption key types",
 					EnvVar: "SOPS_DECRYPTION_ORDER",
 				},
-			}, keyserviceFlags...),
+			}, keyserviceFlags, acceptUnencryptedCommentsFlags, outputFileFlags),
 			Action: func(c *cli.Context) error {
-				if c.Bool("verbose") {
+				warnGlobalFlagsShadowedBySubcommand(c)
+				if c.GlobalBool("verbose") {
 					logging.SetLevel(logrus.DebugLevel)
+				}
+				err := checkFileFlags(c.Bool("no-clobber"), c.String("output-mode"), c.Bool("in-place"), c.String("output") != "")
+				if err != nil {
+					return toExitError(err)
 				}
 				readFromStdin := c.NArg() == 0
 				if readFromStdin && c.Bool("in-place") {
@@ -837,7 +984,6 @@ func main() {
 					return common.NewExitError("Error: cannot operate on both --output and --in-place", codes.ErrorConflictingParameters)
 				}
 				var fileName string
-				var err error
 				if !readFromStdin {
 					fileName, err = filepath.Abs(c.Args()[0])
 					if err != nil {
@@ -878,15 +1024,16 @@ func main() {
 					return common.NewExitError(fmt.Errorf("error parsing --extract path: %s", err), codes.InvalidTreePathFormat)
 				}
 				output, err := decrypt(decryptOpts{
-					OutputStore:     outputStore,
-					InputStore:      inputStore,
-					InputPath:       fileName,
-					ReadFromStdin:   readFromStdin,
-					Cipher:          aes.NewCipher(),
-					Extract:         extract,
-					KeyServices:     svcs,
-					DecryptionOrder: order,
-					IgnoreMAC:       c.Bool("ignore-mac"),
+					OutputStore:               outputStore,
+					InputStore:                inputStore,
+					InputPath:                 fileName,
+					ReadFromStdin:             readFromStdin,
+					Cipher:                    aes.NewCipher(),
+					Extract:                   extract,
+					KeyServices:               svcs,
+					DecryptionOrder:           order,
+					IgnoreMAC:                 c.Bool("ignore-mac"),
+					AcceptUnencryptedComments: c.Bool("accept-unencrypted-comments"),
 				})
 				if err != nil {
 					return toExitError(err)
@@ -895,12 +1042,7 @@ func main() {
 				// We open the file *after* the operations on the tree have been
 				// executed to avoid truncating it when there's errors
 				if c.Bool("in-place") {
-					file, err := os.Create(fileName)
-					if err != nil {
-						return common.NewExitError(fmt.Sprintf("Could not open in-place file for writing: %s", err), codes.CouldNotWriteOutputFile)
-					}
-					defer file.Close()
-					_, err = file.Write(output)
+					err = common.WriteFileInplace(fileName, output, c.String("output-mode"))
 					if err != nil {
 						return toExitError(err)
 					}
@@ -908,16 +1050,7 @@ func main() {
 					return nil
 				}
 
-				outputFile := os.Stdout
-				if c.String("output") != "" {
-					file, err := os.Create(c.String("output"))
-					if err != nil {
-						return common.NewExitError(fmt.Sprintf("Could not open output file for writing: %s", err), codes.CouldNotWriteOutputFile)
-					}
-					defer file.Close()
-					outputFile = file
-				}
-				_, err = outputFile.Write(output)
+				err = common.WriteFileOrStdout(c.String("output"), output, c.Bool("no-clobber"), c.String("output-mode"))
 				return toExitError(err)
 			},
 		},
@@ -925,7 +1058,7 @@ func main() {
 			Name:      "encrypt",
 			Usage:     "encrypt a file, and output the results to stdout. If no filename is provided, stdin will be used.",
 			ArgsUsage: `[file]`,
-			Flags: append([]cli.Flag{
+			Flags: concatFlags([]cli.Flag{
 				cli.BoolFlag{
 					Name:  "in-place, i",
 					Usage: "write output back to the same file instead of stdout",
@@ -975,27 +1108,11 @@ func main() {
 				},
 				cli.StringFlag{
 					Name:  "input-type",
-					Usage: "currently json, yaml, dotenv and binary are supported. If not set, sops will use the file's extension to determine the type",
+					Usage: "currently json, yaml, dotenv, ini and binary are supported. If not set, sops will use the file's extension to determine the type",
 				},
 				cli.StringFlag{
 					Name:  "output-type",
-					Usage: "currently json, yaml, dotenv and binary are supported. If not set, sops will use the input file's extension to determine the output format",
-				},
-				cli.StringFlag{
-					Name:  "unencrypted-suffix",
-					Usage: "override the unencrypted key suffix.",
-				},
-				cli.StringFlag{
-					Name:  "encrypted-suffix",
-					Usage: "override the encrypted key suffix. When empty, all keys will be encrypted, unless otherwise marked with unencrypted-suffix.",
-				},
-				cli.StringFlag{
-					Name:  "unencrypted-regex",
-					Usage: "set the unencrypted key regex. When specified, only keys matching the regex will be left unencrypted.",
-				},
-				cli.StringFlag{
-					Name:  "encrypted-regex",
-					Usage: "set the encrypted key regex. When specified, only keys matching the regex will be encrypted.",
+					Usage: "currently json, yaml, dotenv, ini and binary are supported. If not set, sops will use the input file's extension to determine the output format",
 				},
 				cli.StringFlag{
 					Name:  "encryption-context",
@@ -1009,10 +1126,15 @@ func main() {
 					Name:  "filename-override",
 					Usage: "Use this filename instead of the provided argument for loading configuration, and for determining input type and output type. Required when reading from stdin.",
 				},
-			}, keyserviceFlags...),
+			}, keyserviceFlags, encryptionFlags, outputFileFlags),
 			Action: func(c *cli.Context) error {
-				if c.Bool("verbose") {
+				warnGlobalFlagsShadowedBySubcommand(c)
+				if c.GlobalBool("verbose") {
 					logging.SetLevel(logrus.DebugLevel)
+				}
+				err := checkFileFlags(c.Bool("no-clobber"), c.String("output-mode"), c.Bool("in-place"), c.String("output") != "")
+				if err != nil {
+					return toExitError(err)
 				}
 				readFromStdin := c.NArg() == 0
 				if readFromStdin {
@@ -1028,7 +1150,6 @@ func main() {
 					return common.NewExitError("Error: cannot operate on both --output and --in-place", codes.ErrorConflictingParameters)
 				}
 				var fileName string
-				var err error
 				if !readFromStdin {
 					fileName, err = filepath.Abs(c.Args()[0])
 					if err != nil {
@@ -1069,7 +1190,7 @@ func main() {
 					ReadFromStdin: readFromStdin,
 					Cipher:        aes.NewCipher(),
 					KeyServices:   svcs,
-					encryptConfig: encConfig,
+					EncryptConfig: encConfig,
 				})
 
 				if err != nil {
@@ -1079,12 +1200,7 @@ func main() {
 				// We open the file *after* the operations on the tree have been
 				// executed to avoid truncating it when there's errors
 				if c.Bool("in-place") {
-					file, err := os.Create(fileName)
-					if err != nil {
-						return common.NewExitError(fmt.Sprintf("Could not open in-place file for writing: %s", err), codes.CouldNotWriteOutputFile)
-					}
-					defer file.Close()
-					_, err = file.Write(output)
+					err = common.WriteFileInplace(fileName, output, c.String("output-mode"))
 					if err != nil {
 						return toExitError(err)
 					}
@@ -1092,16 +1208,7 @@ func main() {
 					return nil
 				}
 
-				outputFile := os.Stdout
-				if c.String("output") != "" {
-					file, err := os.Create(c.String("output"))
-					if err != nil {
-						return common.NewExitError(fmt.Sprintf("Could not open output file for writing: %s", err), codes.CouldNotWriteOutputFile)
-					}
-					defer file.Close()
-					outputFile = file
-				}
-				_, err = outputFile.Write(output)
+				err = common.WriteFileOrStdout(c.String("output"), output, c.Bool("no-clobber"), c.String("output-mode"))
 				return toExitError(err)
 			},
 		},
@@ -1109,7 +1216,7 @@ func main() {
 			Name:      "rotate",
 			Usage:     "generate a new data encryption key and reencrypt all values with the new key",
 			ArgsUsage: `file`,
-			Flags: append([]cli.Flag{
+			Flags: concatFlags([]cli.Flag{
 				cli.BoolFlag{
 					Name:  "in-place, i",
 					Usage: "write output back to the same file instead of stdout",
@@ -1120,11 +1227,11 @@ func main() {
 				},
 				cli.StringFlag{
 					Name:  "input-type",
-					Usage: "currently json, yaml, dotenv and binary are supported. If not set, sops will use the file's extension to determine the type",
+					Usage: "currently json, yaml, dotenv, ini and binary are supported. If not set, sops will use the file's extension to determine the type",
 				},
 				cli.StringFlag{
 					Name:  "output-type",
-					Usage: "currently json, yaml, dotenv and binary are supported. If not set, sops will use the input file's extension to determine the output format",
+					Usage: "currently json, yaml, dotenv, ini and binary are supported. If not set, sops will use the input file's extension to determine the output format",
 				},
 				cli.StringFlag{
 					Name:  "encryption-context",
@@ -1195,10 +1302,15 @@ func main() {
 					Usage:  "comma separated list of decryption key types",
 					EnvVar: "SOPS_DECRYPTION_ORDER",
 				},
-			}, keyserviceFlags...),
+			}, keyserviceFlags, acceptUnencryptedCommentsFlags, outputFileFlags),
 			Action: func(c *cli.Context) error {
-				if c.Bool("verbose") {
+				warnGlobalFlagsShadowedBySubcommand(c)
+				if c.GlobalBool("verbose") {
 					logging.SetLevel(logrus.DebugLevel)
+				}
+				err := checkFileFlags(c.Bool("no-clobber"), c.String("output-mode"), c.Bool("in-place"), c.String("output") != "")
+				if err != nil {
+					return toExitError(err)
 				}
 				if c.NArg() < 1 {
 					return common.NewExitError("Error: no file specified", codes.NoFileSpecified)
@@ -1254,12 +1366,7 @@ func main() {
 				// We open the file *after* the operations on the tree have been
 				// executed to avoid truncating it when there's errors
 				if c.Bool("in-place") {
-					file, err := os.Create(fileName)
-					if err != nil {
-						return common.NewExitError(fmt.Sprintf("Could not open in-place file for writing: %s", err), codes.CouldNotWriteOutputFile)
-					}
-					defer file.Close()
-					_, err = file.Write(output)
+					err = common.WriteFileInplace(fileName, output, c.String("output-mode"))
 					if err != nil {
 						return toExitError(err)
 					}
@@ -1267,16 +1374,7 @@ func main() {
 					return nil
 				}
 
-				outputFile := os.Stdout
-				if c.String("output") != "" {
-					file, err := os.Create(c.String("output"))
-					if err != nil {
-						return common.NewExitError(fmt.Sprintf("Could not open output file for writing: %s", err), codes.CouldNotWriteOutputFile)
-					}
-					defer file.Close()
-					outputFile = file
-				}
-				_, err = outputFile.Write(output)
+				err = common.WriteFileOrStdout(c.String("output"), output, c.Bool("no-clobber"), c.String("output-mode"))
 				return toExitError(err)
 			},
 		},
@@ -1284,7 +1382,7 @@ func main() {
 			Name:      "edit",
 			Usage:     "edit an encrypted file",
 			ArgsUsage: `file`,
-			Flags: append([]cli.Flag{
+			Flags: concatFlags([]cli.Flag{
 				cli.StringFlag{
 					Name:   "kms, k",
 					Usage:  "comma separated list of KMS ARNs",
@@ -1326,27 +1424,11 @@ func main() {
 				},
 				cli.StringFlag{
 					Name:  "input-type",
-					Usage: "currently json, yaml, dotenv and binary are supported. If not set, sops will use the file's extension to determine the type",
+					Usage: "currently json, yaml, dotenv, ini and binary are supported. If not set, sops will use the file's extension to determine the type",
 				},
 				cli.StringFlag{
 					Name:  "output-type",
-					Usage: "currently json, yaml, dotenv and binary are supported. If not set, sops will use the input file's extension to determine the output format",
-				},
-				cli.StringFlag{
-					Name:  "unencrypted-suffix",
-					Usage: "override the unencrypted key suffix.",
-				},
-				cli.StringFlag{
-					Name:  "encrypted-suffix",
-					Usage: "override the encrypted key suffix. When empty, all keys will be encrypted, unless otherwise marked with unencrypted-suffix.",
-				},
-				cli.StringFlag{
-					Name:  "unencrypted-regex",
-					Usage: "set the unencrypted key regex. When specified, only keys matching the regex will be left unencrypted.",
-				},
-				cli.StringFlag{
-					Name:  "encrypted-regex",
-					Usage: "set the encrypted key regex. When specified, only keys matching the regex will be encrypted.",
+					Usage: "currently json, yaml, dotenv, ini and binary are supported. If not set, sops will use the input file's extension to determine the output format",
 				},
 				cli.StringFlag{
 					Name:  "encryption-context",
@@ -1369,10 +1451,16 @@ func main() {
 					Usage:  "comma separated list of decryption key types",
 					EnvVar: "SOPS_DECRYPTION_ORDER",
 				},
-			}, keyserviceFlags...),
+				outputMode,
+			}, keyserviceFlags, encryptionFlags, acceptUnencryptedCommentsFlags),
 			Action: func(c *cli.Context) error {
-				if c.Bool("verbose") {
+				warnGlobalFlagsShadowedBySubcommand(c)
+				if c.GlobalBool("verbose") {
 					logging.SetLevel(logrus.DebugLevel)
+				}
+				err := checkFileFlags(false, c.String("output-mode"), false, true)
+				if err != nil {
+					return toExitError(err)
 				}
 				if c.NArg() < 1 {
 					return common.NewExitError("Error: no file specified", codes.NoFileSpecified)
@@ -1400,15 +1488,18 @@ func main() {
 				var output []byte
 				_, statErr := os.Stat(fileName)
 				fileExists := statErr == nil
+				var loadedFileState *common.FileState
 				opts := editOpts{
-					OutputStore:     outputStore,
-					InputStore:      inputStore,
-					InputPath:       fileName,
-					Cipher:          aes.NewCipher(),
-					KeyServices:     svcs,
-					DecryptionOrder: order,
-					IgnoreMAC:       c.Bool("ignore-mac"),
-					ShowMasterKeys:  c.Bool("show-master-keys"),
+					OutputStore:               outputStore,
+					InputStore:                inputStore,
+					InputPath:                 fileName,
+					Cipher:                    aes.NewCipher(),
+					KeyServices:               svcs,
+					DecryptionOrder:           order,
+					IgnoreMAC:                 c.Bool("ignore-mac"),
+					ShowMasterKeys:            c.Bool("show-master-keys"),
+					AcceptUnencryptedComments: c.Bool("accept-unencrypted-comments"),
+					loadedFileState:           &loadedFileState,
 				}
 				if fileExists {
 					output, err = edit(opts)
@@ -1423,7 +1514,7 @@ func main() {
 					}
 					output, err = editExample(editExampleOpts{
 						editOpts:      opts,
-						encryptConfig: encConfig,
+						EncryptConfig: encConfig,
 					})
 					if err != nil {
 						return toExitError(err)
@@ -1432,12 +1523,12 @@ func main() {
 
 				// We open the file *after* the operations on the tree have been
 				// executed to avoid truncating it when there's errors
-				file, err := os.Create(fileName)
-				if err != nil {
-					return common.NewExitError(fmt.Sprintf("Could not open in-place file for writing: %s", err), codes.CouldNotWriteOutputFile)
+				if fileExists {
+					if err = rejectChangedFile(loadedFileState, output); err != nil {
+						return toExitError(err)
+					}
 				}
-				defer file.Close()
-				_, err = file.Write(output)
+				err = common.WriteFileInplace(fileName, output, c.String("output-mode"))
 				if err != nil {
 					return toExitError(err)
 				}
@@ -1449,14 +1540,14 @@ func main() {
 			Name:      "set",
 			Usage:     `set a specific key or branch in the input document. value must be a JSON encoded string, for example '/path/to/file ["somekey"][0] {"somevalue":true}', or a path if --value-file is used, or omitted if --value-stdin is used`,
 			ArgsUsage: `file index [ value ]`,
-			Flags: append([]cli.Flag{
+			Flags: concatFlags([]cli.Flag{
 				cli.StringFlag{
 					Name:  "input-type",
-					Usage: "currently json, yaml, dotenv and binary are supported. If not set, sops will use the file's extension to determine the type",
+					Usage: "currently json, yaml, dotenv, ini and binary are supported. If not set, sops will use the file's extension to determine the type",
 				},
 				cli.StringFlag{
 					Name:  "output-type",
-					Usage: "currently json, yaml, dotenv and binary are supported. If not set, sops will use the input file's extension to determine the output format",
+					Usage: "currently json, yaml, dotenv, ini and binary are supported. If not set, sops will use the input file's extension to determine the output format",
 				},
 				cli.BoolFlag{
 					Name:  "value-file",
@@ -1483,10 +1574,16 @@ func main() {
 					Name:  "idempotent",
 					Usage: "do nothing if the given index already has the given value",
 				},
-			}, keyserviceFlags...),
+				outputMode,
+			}, keyserviceFlags, acceptUnencryptedCommentsFlags),
 			Action: func(c *cli.Context) error {
-				if c.Bool("verbose") {
+				warnGlobalFlagsShadowedBySubcommand(c)
+				if c.GlobalBool("verbose") {
 					logging.SetLevel(logrus.DebugLevel)
+				}
+				err := checkFileFlags(false, c.String("output-mode"), false, true)
+				if err != nil {
+					return toExitError(err)
 				}
 				if c.Bool("value-file") && c.Bool("value-stdin") {
 					return common.NewExitError("Error: cannot use both --value-file and --value-stdin", codes.ErrorGeneric)
@@ -1547,15 +1644,16 @@ func main() {
 					return toExitError(err)
 				}
 				output, changed, err := set(setOpts{
-					OutputStore:     outputStore,
-					InputStore:      inputStore,
-					InputPath:       fileName,
-					Cipher:          aes.NewCipher(),
-					KeyServices:     svcs,
-					DecryptionOrder: order,
-					IgnoreMAC:       c.Bool("ignore-mac"),
-					Value:           value,
-					TreePath:        path,
+					OutputStore:               outputStore,
+					InputStore:                inputStore,
+					InputPath:                 fileName,
+					Cipher:                    aes.NewCipher(),
+					KeyServices:               svcs,
+					DecryptionOrder:           order,
+					IgnoreMAC:                 c.Bool("ignore-mac"),
+					Value:                     value,
+					TreePath:                  path,
+					AcceptUnencryptedComments: c.Bool("accept-unencrypted-comments"),
 				})
 				if err != nil {
 					return toExitError(err)
@@ -1568,12 +1666,7 @@ func main() {
 
 				// We open the file *after* the operations on the tree have been
 				// executed to avoid truncating it when there's errors
-				file, err := os.Create(fileName)
-				if err != nil {
-					return common.NewExitError(fmt.Sprintf("Could not open in-place file for writing: %s", err), codes.CouldNotWriteOutputFile)
-				}
-				defer file.Close()
-				_, err = file.Write(output)
+				err = common.WriteFileInplace(fileName, output, c.String("output-mode"))
 				if err != nil {
 					return toExitError(err)
 				}
@@ -1585,14 +1678,14 @@ func main() {
 			Name:      "unset",
 			Usage:     `unset a specific key or branch in the input document.`,
 			ArgsUsage: `file index`,
-			Flags: append([]cli.Flag{
+			Flags: concatFlags([]cli.Flag{
 				cli.StringFlag{
 					Name:  "input-type",
-					Usage: "currently json, yaml, dotenv and binary are supported. If not set, sops will use the file's extension to determine the type",
+					Usage: "currently json, yaml, dotenv, ini and binary are supported. If not set, sops will use the file's extension to determine the type",
 				},
 				cli.StringFlag{
 					Name:  "output-type",
-					Usage: "currently json, yaml, dotenv and binary are supported. If not set, sops will use the input file's extension to determine the output format",
+					Usage: "currently json, yaml, dotenv, ini and binary are supported. If not set, sops will use the input file's extension to determine the output format",
 				},
 				cli.IntFlag{
 					Name:  "shamir-secret-sharing-threshold",
@@ -1611,10 +1704,16 @@ func main() {
 					Name:  "idempotent",
 					Usage: "do nothing if the given index does not exist",
 				},
-			}, keyserviceFlags...),
+				outputMode,
+			}, keyserviceFlags, acceptUnencryptedCommentsFlags),
 			Action: func(c *cli.Context) error {
-				if c.Bool("verbose") {
+				warnGlobalFlagsShadowedBySubcommand(c)
+				if c.GlobalBool("verbose") {
 					logging.SetLevel(logrus.DebugLevel)
+				}
+				err := checkFileFlags(false, c.String("output-mode"), false, true)
+				if err != nil {
+					return toExitError(err)
 				}
 				if c.NArg() != 2 {
 					return common.NewExitError("Error: no file specified, or index is missing", codes.NoFileSpecified)
@@ -1644,14 +1743,15 @@ func main() {
 					return toExitError(err)
 				}
 				output, err := unset(unsetOpts{
-					OutputStore:     outputStore,
-					InputStore:      inputStore,
-					InputPath:       fileName,
-					Cipher:          aes.NewCipher(),
-					KeyServices:     svcs,
-					DecryptionOrder: order,
-					IgnoreMAC:       c.Bool("ignore-mac"),
-					TreePath:        path,
+					OutputStore:               outputStore,
+					InputStore:                inputStore,
+					InputPath:                 fileName,
+					Cipher:                    aes.NewCipher(),
+					KeyServices:               svcs,
+					DecryptionOrder:           order,
+					IgnoreMAC:                 c.Bool("ignore-mac"),
+					TreePath:                  path,
+					AcceptUnencryptedComments: c.Bool("accept-unencrypted-comments"),
 				})
 				if err != nil {
 					if _, ok := err.(*sops.SopsKeyNotFound); ok && c.Bool("idempotent") {
@@ -1662,12 +1762,109 @@ func main() {
 
 				// We open the file *after* the operations on the tree have been
 				// executed to avoid truncating it when there's errors
-				file, err := os.Create(fileName)
+				err = common.WriteFileInplace(fileName, output, c.String("output-mode"))
 				if err != nil {
-					return common.NewExitError(fmt.Sprintf("Could not open in-place file for writing: %s", err), codes.CouldNotWriteOutputFile)
+					return toExitError(err)
 				}
-				defer file.Close()
-				_, err = file.Write(output)
+				log.Info("File written successfully")
+				return nil
+			},
+		},
+		{
+			Name:      "replace",
+			Usage:     "replace the contents of an encrypted file with the ones of an unencrypted file, or of stdin if --stdin is used. The unencrypted contents must have the same format as the encrypted file. The data key is kept",
+			ArgsUsage: `file [ plaintext-file ]`,
+			Flags: concatFlags([]cli.Flag{
+				cli.BoolFlag{
+					Name:  "stdin",
+					Usage: "read the unencrypted contents from stdin; the 'plaintext-file' argument is not needed in this case",
+				},
+				cli.StringFlag{
+					Name:  "input-type",
+					Usage: "currently json, yaml, dotenv, ini and binary are supported. If not set, sops will use the encrypted file's extension to determine the type",
+				},
+				cli.StringFlag{
+					Name:   "decryption-order",
+					Usage:  "comma separated list of decryption key types",
+					EnvVar: "SOPS_DECRYPTION_ORDER",
+				},
+				cli.BoolFlag{
+					Name:  "idempotent",
+					Usage: "do nothing if the encrypted file already has the given contents",
+				},
+				outputMode,
+			}, keyserviceFlags, acceptUnencryptedCommentsFlags),
+			Action: func(c *cli.Context) error {
+				warnGlobalFlagsShadowedBySubcommand(c)
+				if c.GlobalBool("verbose") {
+					logging.SetLevel(logrus.DebugLevel)
+				}
+				err := checkFileFlags(false, c.String("output-mode"), false, true)
+				if err != nil {
+					return toExitError(err)
+				}
+				if c.Bool("stdin") {
+					if c.NArg() != 1 {
+						return common.NewExitError("Error: need precisely 1 positional argument, the encrypted file, since --stdin is used.", codes.NoFileSpecified)
+					}
+				} else {
+					if c.NArg() != 2 {
+						return common.NewExitError("Error: need precisely 2 positional arguments, the encrypted file and the unencrypted file. Use --stdin to read the unencrypted contents from stdin.", codes.NoFileSpecified)
+					}
+				}
+				fileName, err := filepath.Abs(c.Args()[0])
+				if err != nil {
+					return toExitError(err)
+				}
+
+				// The file is written back in the format it was read in
+				store, err := storeForType(c, fileName, c.String("input-type"), "input-type")
+				if err != nil {
+					return toExitError(err)
+				}
+				svcs := keyservices(c)
+
+				var plaintext []byte
+				if c.Bool("stdin") {
+					plaintext, err = io.ReadAll(os.Stdin)
+				} else {
+					plaintextFile := c.Args()[1]
+					// This has to be checked explicitly since any content, including
+					// an encrypted file, is valid for the binary format
+					if isSameFile(fileName, plaintextFile) {
+						return common.NewExitError("Error: the unencrypted file must not be the encrypted file itself", codes.ErrorGeneric)
+					}
+					plaintext, err = os.ReadFile(plaintextFile)
+				}
+				if err != nil {
+					return common.NewExitError(fmt.Sprintf("Error reading unencrypted contents: %s", err), codes.CouldNotReadInputFile)
+				}
+
+				order, err := decryptionOrder(c.String("decryption-order"))
+				if err != nil {
+					return toExitError(err)
+				}
+				output, changed, err := replace(replaceOpts{
+					Store:                     store,
+					InputPath:                 fileName,
+					Cipher:                    aes.NewCipher(),
+					KeyServices:               svcs,
+					DecryptionOrder:           order,
+					Plaintext:                 plaintext,
+					AcceptUnencryptedComments: c.Bool("accept-unencrypted-comments"),
+				})
+				if err != nil {
+					return toExitError(err)
+				}
+
+				if !changed && c.Bool("idempotent") {
+					log.Info("File not written due to no change")
+					return nil
+				}
+
+				// We open the file *after* the operations on the tree have been
+				// executed to avoid truncating it when there's errors
+				err = common.WriteFileInplace(fileName, output, c.String("output-mode"))
 				if err != nil {
 					return toExitError(err)
 				}
@@ -1676,7 +1873,7 @@ func main() {
 			},
 		},
 	}
-	app.Flags = append([]cli.Flag{
+	app.Flags = concatFlags([]cli.Flag{
 		cli.BoolFlag{
 			Name:  "decrypt, d",
 			Usage: "decrypt a file and output the result to stdout",
@@ -1747,11 +1944,11 @@ func main() {
 		},
 		cli.StringFlag{
 			Name:  "input-type",
-			Usage: "currently json, yaml, dotenv and binary are supported. If not set, sops will use the file's extension to determine the type",
+			Usage: "currently json, yaml, dotenv, ini and binary are supported. If not set, sops will use the file's extension to determine the type",
 		},
 		cli.StringFlag{
 			Name:  "output-type",
-			Usage: "currently json, yaml, dotenv and binary are supported. If not set, sops will use the input file's extension to determine the output format",
+			Usage: "currently json, yaml, dotenv, ini and binary are supported. If not set, sops will use the input file's extension to determine the output format",
 		},
 		cli.BoolFlag{
 			Name:  "show-master-keys, s",
@@ -1817,34 +2014,6 @@ func main() {
 			Name:  "ignore-mac",
 			Usage: "ignore Message Authentication Code during decryption",
 		},
-		cli.BoolFlag{
-			Name:  "mac-only-encrypted",
-			Usage: "compute MAC only over values which end up encrypted",
-		},
-		cli.StringFlag{
-			Name:  "unencrypted-suffix",
-			Usage: "override the unencrypted key suffix.",
-		},
-		cli.StringFlag{
-			Name:  "encrypted-suffix",
-			Usage: "override the encrypted key suffix. When empty, all keys will be encrypted, unless otherwise marked with unencrypted-suffix.",
-		},
-		cli.StringFlag{
-			Name:  "unencrypted-regex",
-			Usage: "set the unencrypted key regex. When specified, only keys matching the regex will be left unencrypted.",
-		},
-		cli.StringFlag{
-			Name:  "encrypted-regex",
-			Usage: "set the encrypted key regex. When specified, only keys matching the regex will be encrypted.",
-		},
-		cli.StringFlag{
-			Name:  "unencrypted-comment-regex",
-			Usage: "set the unencrypted comment suffix. When specified, only keys that have comment matching the regex will be left unencrypted.",
-		},
-		cli.StringFlag{
-			Name:  "encrypted-comment-regex",
-			Usage: "set the encrypted comment suffix. When specified, only keys that have comment matching the regex will be encrypted.",
-		},
 		cli.StringFlag{
 			Name:   "config",
 			Usage:  "path to sops' config file. If set, sops will not search for the config file recursively.",
@@ -1883,7 +2052,7 @@ func main() {
 			Usage:  "comma separated list of decryption key types",
 			EnvVar: "SOPS_DECRYPTION_ORDER",
 		},
-	}, keyserviceFlags...)
+	}, keyserviceFlags, encryptionFlags, acceptUnencryptedCommentsFlags, outputFileFlags)
 
 	app.Action = func(c *cli.Context) error {
 		isDecryptMode := c.Bool("decrypt")
@@ -1901,6 +2070,16 @@ func main() {
 		warnMoreThanOnePositionalArgument(c)
 		if c.Bool("in-place") && c.String("output") != "" {
 			return common.NewExitError("Error: cannot operate on both --output and --in-place", codes.ErrorConflictingParameters)
+		}
+		if c.Bool("no-clobber") && (isSetMode || isEditMode) {
+			return toExitError(errors.New("Cannot use --no-clobber in set or edit mode"))
+		}
+		if c.String("output") != "" && (isSetMode || isEditMode) {
+			return common.NewExitError("Error: cannot use --output in set or edit mode, since these modify the file in place", codes.ErrorConflictingParameters)
+		}
+		err := checkFileFlags(c.Bool("no-clobber"), c.String("output-mode"), c.Bool("in-place"), c.String("output") != "" || isEditMode || isSetMode)
+		if err != nil {
+			return toExitError(err)
 		}
 		fileName, err := filepath.Abs(c.Args()[0])
 		if err != nil {
@@ -1947,7 +2126,10 @@ func main() {
 		needsCreationRule := isEncryptMode || isRotateMode || isSetMode || isEditMode
 		var config *config.Config
 		if needsCreationRule {
-			kmsEncryptionContext := kms.ParseKMSContext(c.String("encryption-context"))
+			kmsEncryptionContext, err := parseEncryptionContext(c)
+			if err != nil {
+				return toExitError(err)
+			}
 			config, err = loadConfig(c, fileNameOverride, kmsEncryptionContext)
 			if err != nil {
 				return toExitError(err)
@@ -1980,7 +2162,7 @@ func main() {
 				InputPath:     fileName,
 				Cipher:        aes.NewCipher(),
 				KeyServices:   svcs,
-				encryptConfig: encConfig,
+				EncryptConfig: encConfig,
 			})
 			// While this check is also done below, the `err` in this scope shadows
 			// the `err` in the outer scope.  **Only** do this in case --decrypt,
@@ -1997,14 +2179,15 @@ func main() {
 				return common.NewExitError(fmt.Errorf("error parsing --extract path: %s", err), codes.InvalidTreePathFormat)
 			}
 			output, err = decrypt(decryptOpts{
-				OutputStore:     outputStore,
-				InputStore:      inputStore,
-				InputPath:       fileName,
-				Cipher:          aes.NewCipher(),
-				Extract:         extract,
-				KeyServices:     svcs,
-				DecryptionOrder: order,
-				IgnoreMAC:       c.Bool("ignore-mac"),
+				OutputStore:               outputStore,
+				InputStore:                inputStore,
+				InputPath:                 fileName,
+				Cipher:                    aes.NewCipher(),
+				Extract:                   extract,
+				KeyServices:               svcs,
+				DecryptionOrder:           order,
+				IgnoreMAC:                 c.Bool("ignore-mac"),
+				AcceptUnencryptedComments: c.Bool("accept-unencrypted-comments"),
 			})
 		}
 		if isRotateMode {
@@ -2029,30 +2212,35 @@ func main() {
 				return toExitError(err)
 			}
 			output, _, err = set(setOpts{
-				OutputStore:     outputStore,
-				InputStore:      inputStore,
-				InputPath:       fileName,
-				Cipher:          aes.NewCipher(),
-				KeyServices:     svcs,
-				DecryptionOrder: order,
-				IgnoreMAC:       c.Bool("ignore-mac"),
-				Value:           value,
-				TreePath:        path,
+				OutputStore:               outputStore,
+				InputStore:                inputStore,
+				InputPath:                 fileName,
+				Cipher:                    aes.NewCipher(),
+				KeyServices:               svcs,
+				DecryptionOrder:           order,
+				IgnoreMAC:                 c.Bool("ignore-mac"),
+				Value:                     value,
+				TreePath:                  path,
+				AcceptUnencryptedComments: c.Bool("accept-unencrypted-comments"),
 			})
 		}
 
+		var loadedFileState *common.FileState
+		fileExists := false
 		if isEditMode {
 			_, statErr := os.Stat(fileName)
-			fileExists := statErr == nil
+			fileExists = statErr == nil
 			opts := editOpts{
-				OutputStore:     outputStore,
-				InputStore:      inputStore,
-				InputPath:       fileName,
-				Cipher:          aes.NewCipher(),
-				KeyServices:     svcs,
-				DecryptionOrder: order,
-				IgnoreMAC:       c.Bool("ignore-mac"),
-				ShowMasterKeys:  c.Bool("show-master-keys"),
+				OutputStore:               outputStore,
+				InputStore:                inputStore,
+				InputPath:                 fileName,
+				Cipher:                    aes.NewCipher(),
+				KeyServices:               svcs,
+				DecryptionOrder:           order,
+				IgnoreMAC:                 c.Bool("ignore-mac"),
+				ShowMasterKeys:            c.Bool("show-master-keys"),
+				AcceptUnencryptedComments: c.Bool("accept-unencrypted-comments"),
+				loadedFileState:           &loadedFileState,
 			}
 			if fileExists {
 				output, err = edit(opts)
@@ -2064,7 +2252,7 @@ func main() {
 				}
 				output, err = editExample(editExampleOpts{
 					editOpts:      opts,
-					encryptConfig: encConfig,
+					EncryptConfig: encConfig,
 				})
 				// While this check is also done below, the `err` in this scope shadows
 				// the `err` in the outer scope
@@ -2080,13 +2268,13 @@ func main() {
 
 		// We open the file *after* the operations on the tree have been
 		// executed to avoid truncating it when there's errors
-		if c.Bool("in-place") || isEditMode || isSetMode {
-			file, err := os.Create(fileName)
-			if err != nil {
-				return common.NewExitError(fmt.Sprintf("Could not open in-place file for writing: %s", err), codes.CouldNotWriteOutputFile)
+		if isEditMode && fileExists {
+			if err = rejectChangedFile(loadedFileState, output); err != nil {
+				return toExitError(err)
 			}
-			defer file.Close()
-			_, err = file.Write(output)
+		}
+		if c.Bool("in-place") || isEditMode || isSetMode {
+			err = common.WriteFileInplace(fileName, output, c.String("output-mode"))
 			if err != nil {
 				return toExitError(err)
 			}
@@ -2094,16 +2282,7 @@ func main() {
 			return nil
 		}
 
-		outputFile := os.Stdout
-		if c.String("output") != "" {
-			file, err := os.Create(c.String("output"))
-			if err != nil {
-				return common.NewExitError(fmt.Sprintf("Could not open output file for writing: %s", err), codes.CouldNotWriteOutputFile)
-			}
-			defer file.Close()
-			outputFile = file
-		}
-		_, err = outputFile.Write(output)
+		err = common.WriteFileOrStdout(c.String("output"), output, c.Bool("no-clobber"), c.String("output-mode"))
 		return toExitError(err)
 	}
 	err := app.Run(os.Args)
@@ -2112,19 +2291,23 @@ func main() {
 	}
 }
 
-func getEncryptConfig(c *cli.Context, fileName string, inputStore common.Store, optionalConfig *config.Config) (encryptConfig, error) {
+func getEncryptConfig(c *cli.Context, fileName string, inputStore common.Store, optionalConfig *config.Config) (common.EncryptConfig, error) {
 	unencryptedSuffix := c.String("unencrypted-suffix")
 	encryptedSuffix := c.String("encrypted-suffix")
 	encryptedRegex := c.String("encrypted-regex")
 	unencryptedRegex := c.String("unencrypted-regex")
 	encryptedCommentRegex := c.String("encrypted-comment-regex")
 	unencryptedCommentRegex := c.String("unencrypted-comment-regex")
-	macOnlyEncrypted := c.GlobalBool("mac-only-encrypted")
+	macOnlyEncrypted := c.GlobalBool("mac-only-encrypted") || c.Bool("mac-only-encrypted")
 	var err error
 	if optionalConfig == nil {
-		optionalConfig, err = loadConfig(c, fileName, nil)
+		kmsEncryptionContext, err := parseEncryptionContext(c)
 		if err != nil {
-			return encryptConfig{}, toExitError(err)
+			return common.EncryptConfig{}, err
+		}
+		optionalConfig, err = loadConfig(c, fileName, kmsEncryptionContext)
+		if err != nil {
+			return common.EncryptConfig{}, toExitError(err)
 		}
 	}
 	if optionalConfig != nil {
@@ -2205,7 +2388,7 @@ func getEncryptConfig(c *cli.Context, fileName string, inputStore common.Store, 
 	}
 
 	if cryptRuleCount > 1 {
-		return encryptConfig{}, common.NewExitError("Error: cannot use more than one of encrypted_suffix, unencrypted_suffix, encrypted_regex, unencrypted_regex, encrypted_comment_regex, or unencrypted_comment_regex in the same file", codes.ErrorConflictingParameters)
+		return common.EncryptConfig{}, common.NewExitError("Error: cannot use more than one of encrypted_suffix, unencrypted_suffix, encrypted_regex, unencrypted_regex, encrypted_comment_regex, or unencrypted_comment_regex in the same file", codes.ErrorConflictingParameters)
 	}
 
 	// only supply the default UnencryptedSuffix when EncryptedSuffix, EncryptedRegex, and others are not provided
@@ -2216,16 +2399,16 @@ func getEncryptConfig(c *cli.Context, fileName string, inputStore common.Store, 
 	var groups []sops.KeyGroup
 	groups, err = keyGroups(c, fileName, optionalConfig)
 	if err != nil {
-		return encryptConfig{}, err
+		return common.EncryptConfig{}, err
 	}
 
 	var threshold int
 	threshold, err = shamirThreshold(c, fileName, optionalConfig)
 	if err != nil {
-		return encryptConfig{}, err
+		return common.EncryptConfig{}, err
 	}
 
-	return encryptConfig{
+	return common.EncryptConfig{
 		UnencryptedSuffix:       unencryptedSuffix,
 		EncryptedSuffix:         encryptedSuffix,
 		UnencryptedRegex:        unencryptedRegex,
@@ -2238,39 +2421,55 @@ func getEncryptConfig(c *cli.Context, fileName string, inputStore common.Store, 
 	}, nil
 }
 
+// parseEncryptionContext returns the KMS encryption context specified by --encryption-context.
+func parseEncryptionContext(c *cli.Context) (map[string]*string, error) {
+	kmsEncryptionContext, err := kms.ParseKMSContextFromString(c.String("encryption-context"))
+	if err != nil {
+		return nil, common.NewExitError(fmt.Sprintf("Invalid KMS encryption context format: %s", err), codes.ErrorInvalidKMSEncryptionContextFormat)
+	}
+	return kmsEncryptionContext, nil
+}
+
 func getMasterKeys(c *cli.Context, kmsEncryptionContext map[string]*string, kmsOptionName string, pgpOptionName string, gcpKmsOptionName string, hckmsOptionName string, azureKvOptionName string, hcVaultTransitOptionName string, ageOptionName string) ([]keys.MasterKey, error) {
+	// An option that can be specified more than once has a list of values, of which each can be a comma-separated list.
+	option := func(name string) string {
+		if values := c.StringSlice(name); values != nil {
+			return strings.Join(values, ",")
+		}
+		return c.String(name)
+	}
 	var masterKeys []keys.MasterKey
-	for _, k := range kms.MasterKeysFromArnString(c.String(kmsOptionName), kmsEncryptionContext, c.String("aws-profile")) {
+	for _, k := range kms.MasterKeysFromArnString(option(kmsOptionName), kmsEncryptionContext, c.String("aws-profile")) {
 		masterKeys = append(masterKeys, k)
 	}
-	for _, k := range pgp.MasterKeysFromFingerprintString(c.String(pgpOptionName)) {
+	for _, k := range pgp.MasterKeysFromFingerprintString(option(pgpOptionName)) {
 		masterKeys = append(masterKeys, k)
 	}
-	for _, k := range gcpkms.MasterKeysFromResourceIDString(c.String(gcpKmsOptionName)) {
+	for _, k := range gcpkms.MasterKeysFromResourceIDString(option(gcpKmsOptionName)) {
 		masterKeys = append(masterKeys, k)
 	}
-	hckmsKeys, err := hckms.NewMasterKeyFromKeyIDString(c.String(hckmsOptionName))
+	hckmsKeys, err := hckms.NewMasterKeyFromKeyIDString(option(hckmsOptionName))
 	if err != nil {
 		return nil, err
 	}
 	for _, k := range hckmsKeys {
 		masterKeys = append(masterKeys, k)
 	}
-	azureKeys, err := azkv.MasterKeysFromURLs(c.String(azureKvOptionName))
+	azureKeys, err := azkv.MasterKeysFromURLs(option(azureKvOptionName))
 	if err != nil {
 		return nil, err
 	}
 	for _, k := range azureKeys {
 		masterKeys = append(masterKeys, k)
 	}
-	hcVaultKeys, err := hcvault.NewMasterKeysFromURIs(c.String(hcVaultTransitOptionName))
+	hcVaultKeys, err := hcvault.NewMasterKeysFromURIs(option(hcVaultTransitOptionName))
 	if err != nil {
 		return nil, err
 	}
 	for _, k := range hcVaultKeys {
 		masterKeys = append(masterKeys, k)
 	}
-	ageKeys, err := age.MasterKeysFromRecipients(c.String(ageOptionName))
+	ageKeys, err := age.MasterKeysFromRecipients(option(ageOptionName))
 	if err != nil {
 		return nil, err
 	}
@@ -2280,8 +2479,20 @@ func getMasterKeys(c *cli.Context, kmsEncryptionContext map[string]*string, kmsO
 	return masterKeys, nil
 }
 
+// keyGroupToAdd returns the key group specified by the command line options of `groups add`.
+func keyGroupToAdd(c *cli.Context) (sops.KeyGroup, error) {
+	kmsEncryptionContext, err := parseEncryptionContext(c)
+	if err != nil {
+		return nil, err
+	}
+	return getMasterKeys(c, kmsEncryptionContext, "kms", "pgp", "gcp-kms", "hckms", "azure-kv", "hc-vault-transit", "age")
+}
+
 func getRotateOpts(c *cli.Context, fileName string, inputStore common.Store, outputStore common.Store, svcs []keyservice.KeyServiceClient, decryptionOrder []string) (rotateOpts, error) {
-	kmsEncryptionContext := kms.ParseKMSContext(c.String("encryption-context"))
+	kmsEncryptionContext, err := parseEncryptionContext(c)
+	if err != nil {
+		return rotateOpts{}, err
+	}
 	addMasterKeys, err := getMasterKeys(c, kmsEncryptionContext, "add-kms", "add-pgp", "add-gcp-kms", "add-hckms", "add-azure-kv", "add-hc-vault-transit", "add-age")
 	if err != nil {
 		return rotateOpts{}, err
@@ -2291,15 +2502,16 @@ func getRotateOpts(c *cli.Context, fileName string, inputStore common.Store, out
 		return rotateOpts{}, err
 	}
 	return rotateOpts{
-		OutputStore:      outputStore,
-		InputStore:       inputStore,
-		InputPath:        fileName,
-		Cipher:           aes.NewCipher(),
-		KeyServices:      svcs,
-		DecryptionOrder:  decryptionOrder,
-		IgnoreMAC:        c.Bool("ignore-mac"),
-		AddMasterKeys:    addMasterKeys,
-		RemoveMasterKeys: rmMasterKeys,
+		OutputStore:               outputStore,
+		InputStore:                inputStore,
+		InputPath:                 fileName,
+		Cipher:                    aes.NewCipher(),
+		KeyServices:               svcs,
+		DecryptionOrder:           decryptionOrder,
+		IgnoreMAC:                 c.Bool("ignore-mac"),
+		AddMasterKeys:             addMasterKeys,
+		RemoveMasterKeys:          rmMasterKeys,
+		AcceptUnencryptedComments: c.Bool("accept-unencrypted-comments"),
 	}, nil
 }
 
@@ -2383,10 +2595,21 @@ func inputStore(context *cli.Context, path string) (common.Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	return common.DefaultStoreForPathOrFormat(storesConf, path, context.String("input-type")), nil
+	store, err := common.DefaultStoreForPathOrFormat(storesConf, path, context.String("input-type"))
+	if err != nil {
+		return nil, fmt.Errorf("invalid --input-type: %w", err)
+	}
+	return store, nil
 }
 
 func outputStore(context *cli.Context, path string) (common.Store, error) {
+	return storeForType(context, path, context.String("output-type"), "output-type")
+}
+
+// storeForType returns the store for fileType or, if fileType is empty, for the
+// extension of path. The store applies --indent, so it can be used for output.
+// flagName is the name of the flag that fileType comes from.
+func storeForType(context *cli.Context, path string, fileType string, flagName string) (common.Store, error) {
 	storesConf, err := loadStoresConfig(context, path)
 	if err != nil {
 		return nil, err
@@ -2398,7 +2621,11 @@ func outputStore(context *cli.Context, path string) (common.Store, error) {
 		storesConf.JSONBinary.Indent = indent
 	}
 
-	return common.DefaultStoreForPathOrFormat(storesConf, path, context.String("output-type")), nil
+	store, err := common.DefaultStoreForPathOrFormat(storesConf, path, fileType)
+	if err != nil {
+		return nil, fmt.Errorf("invalid --%s: %w", flagName, err)
+	}
+	return store, nil
 }
 
 func parseTreePath(arg string) ([]interface{}, error) {
@@ -2412,15 +2639,24 @@ func parseTreePath(arg string) ([]interface{}, error) {
 			return nil, fmt.Errorf("component %s doesn't end with ]", component)
 		}
 		component = component[:len(component)-1]
+		if component == "" {
+			return nil, fmt.Errorf("empty path component")
+		}
 		if component[0] == byte('"') || component[0] == byte('\'') {
 			// The component is a string
+			if len(component) < 2 || component[len(component)-1] != component[0] {
+				return nil, fmt.Errorf("component %s has an unterminated string", component)
+			}
 			component = component[1 : len(component)-1]
 			path = append(path, component)
 		} else {
-			// The component must be a number
+			// The component must be a non-negative number
 			i, err := strconv.Atoi(component)
 			if err != nil {
 				return nil, err
+			}
+			if i < 0 {
+				return nil, fmt.Errorf("negative index %d is not supported", i)
 			}
 			path = append(path, i)
 		}
@@ -2436,9 +2672,9 @@ func keyGroups(c *cli.Context, file string, optionalConfig *config.Config) ([]so
 	var hcVaultMkKeys []keys.MasterKey
 	var hckmsMkKeys []keys.MasterKey
 	var ageMasterKeys []keys.MasterKey
-	kmsEncryptionContext := kms.ParseKMSContext(c.String("encryption-context"))
-	if c.String("encryption-context") != "" && kmsEncryptionContext == nil {
-		return nil, common.NewExitError("Invalid KMS encryption context format", codes.ErrorInvalidKMSEncryptionContextFormat)
+	kmsEncryptionContext, err := parseEncryptionContext(c)
+	if err != nil {
+		return nil, err
 	}
 	if c.String("kms") != "" {
 		for _, k := range kms.MasterKeysFromArnString(c.String("kms"), kmsEncryptionContext, c.String("aws-profile")) {
@@ -2558,30 +2794,15 @@ func shamirThreshold(c *cli.Context, file string, optionalConfig *config.Config)
 }
 
 func jsonValueToTreeInsertableValue(jsonValue string) (interface{}, error) {
-	var valueToInsert interface{}
-	err := encodingjson.Unmarshal([]byte(jsonValue), &valueToInsert)
-	if err != nil {
+	if !encodingjson.Valid([]byte(jsonValue)) {
 		return nil, common.NewExitError("Value for --set is not valid JSON", codes.ErrorInvalidSetFormat)
 	}
-	// Check if decoding it as json we find a single value
-	// and not a map or slice, in which case we can't marshal
-	// it to a sops.TreeBranch
-	kind := reflect.ValueOf(valueToInsert).Kind()
-	if kind == reflect.Map || kind == reflect.Slice {
-		var err error
-		valueToInsert, err = (&json.Store{}).LoadPlainFile([]byte(jsonValue))
-		if err != nil {
-			return nil, common.NewExitError("Invalid --set value format", codes.ErrorInvalidSetFormat)
-		}
+	// The JSON store only loads objects, so wrap the value in one.
+	branches, err := (&json.Store{}).LoadPlainFile([]byte(`{"value":` + jsonValue + `}`))
+	if err != nil || len(branches) != 1 || len(branches[0]) != 1 {
+		return nil, common.NewExitError("Invalid --set value format", codes.ErrorInvalidSetFormat)
 	}
-	// Fix for #461
-	// Attempt conversion to TreeBranches to handle yaml multidoc. If conversion fails it's
-	// most likely a string value, so just return it as-is.
-	values, ok := valueToInsert.(sops.TreeBranches)
-	if !ok {
-		return valueToInsert, nil
-	}
-	return values[0], nil
+	return branches[0][0].Value, nil
 }
 
 func extractSetArguments(set string) (path []interface{}, valueToInsert interface{}, err error) {

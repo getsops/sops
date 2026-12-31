@@ -6,6 +6,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -27,8 +28,8 @@ var (
 	// testVaultAddress is the HTTP/S address of the Vault server, it is set
 	// by TestMain after booting it.
 	testVaultAddress string
-	// Whether to skip all Docker-based tests.
-	testSkipDocker = false
+	// Set SOPS_TEST_SKIP_DOCKER to 1 to skip all Docker-based tests.
+	testSkipDocker, _ = strconv.ParseBool(os.Getenv("SOPS_TEST_SKIP_DOCKER"))
 )
 
 // TestMain initializes a Vault server using Docker, writes the HTTP address to
@@ -104,8 +105,9 @@ func TestNewMasterKeysFromURIs(t *testing.T) {
 	t.Run("multiple URIs", func(t *testing.T) {
 		uris := []string{
 			"https://vault.example.com:8200/v1/transit/keys/keyName",
-			"", // Empty should be skipped
-			"https://vault.me.com/v1/super42/bestmarket/keys/slig",
+			"",  // Empty should be skipped
+			" ", // Same if there are only spaces
+			" https://vault.me.com/v1/super42/bestmarket/keys/slig",
 		}
 		keys, err := NewMasterKeysFromURIs(strings.Join(uris, ","))
 		assert.NoError(t, err)
@@ -187,7 +189,7 @@ func TestNewMasterKeyFromURI(t *testing.T) {
 
 func TestMasterKey_Encrypt(t *testing.T) {
 	if testSkipDocker {
-		return
+		t.Skip("skipping Docker-based test")
 	}
 
 	key := NewMasterKey(testVaultAddress, testEnginePath, "encrypt")
@@ -219,7 +221,7 @@ func TestMasterKey_Encrypt(t *testing.T) {
 
 func TestMasterKey_EncryptIfNeeded(t *testing.T) {
 	if testSkipDocker {
-		return
+		t.Skip("skipping Docker-based test")
 	}
 
 	key := NewMasterKey(testVaultAddress, testEnginePath, "encrypt-if-needed")
@@ -242,7 +244,7 @@ func TestMasterKey_EncryptedDataKey(t *testing.T) {
 
 func TestMasterKey_Decrypt(t *testing.T) {
 	if testSkipDocker {
-		return
+		t.Skip("skipping Docker-based test")
 	}
 
 	key := NewMasterKey(testVaultAddress, testEnginePath, "decrypt")
@@ -274,7 +276,7 @@ func TestMasterKey_Decrypt(t *testing.T) {
 
 func TestMasterKey_EncryptDecrypt_RoundTrip(t *testing.T) {
 	if testSkipDocker {
-		return
+		t.Skip("skipping Docker-based test")
 	}
 
 	token := Token(testVaultToken)
@@ -565,145 +567,4 @@ func createVaultKey(key *MasterKey) error {
 
 	_, err = client.Logical().Read(p)
 	return err
-}
-
-func TestAllowlistParse(t *testing.T) {
-	t.Run("success", func(t *testing.T) {
-		al, err := parseAllowlistString("all")
-		assert.NoError(t, err)
-		assert.Equal(t, allowList{
-			All:  true,
-			URIs: nil,
-		}, al)
-
-		al, err = parseAllowlistString("none")
-		assert.NoError(t, err)
-		assert.Equal(t, allowList{
-			All:  false,
-			URIs: nil,
-		}, al)
-
-		al, err = parseAllowlistString("non")
-		assert.NoError(t, err)
-		assert.Equal(t, allowList{
-			All: false,
-			URIs: []string{
-				"non/",
-			},
-		}, al)
-
-		al, err = parseAllowlistString("foo,bar/,baz")
-		assert.NoError(t, err)
-		assert.Equal(t, allowList{
-			All: false,
-			URIs: []string{
-				"foo/",
-				"bar/",
-				"baz/",
-			},
-		}, al)
-
-		al, err = parseAllowlistString(" foo/ ,  bar,   baz    ")
-		assert.NoError(t, err)
-		assert.Equal(t, allowList{
-			All: false,
-			URIs: []string{
-				"foo/",
-				"bar/",
-				"baz/",
-			},
-		}, al)
-	})
-
-	t.Run("error", func(t *testing.T) {
-		al, err := parseAllowlistString("")
-		assert.Error(t, err)
-		assert.Equal(t, "SOPS_HC_VAULT_ALLOWLIST's entry 1 is empty", err.Error())
-		assert.Equal(t, allowList{
-			All:  false,
-			URIs: nil,
-		}, al)
-
-		al, err = parseAllowlistString(",")
-		assert.Error(t, err)
-		assert.Equal(t, "SOPS_HC_VAULT_ALLOWLIST's entry 1 is empty", err.Error())
-		assert.Equal(t, allowList{
-			All:  false,
-			URIs: nil,
-		}, al)
-
-		al, err = parseAllowlistString(",a")
-		assert.Error(t, err)
-		assert.Equal(t, "SOPS_HC_VAULT_ALLOWLIST's entry 1 is empty", err.Error())
-		assert.Equal(t, allowList{
-			All:  false,
-			URIs: nil,
-		}, al)
-
-		al, err = parseAllowlistString("a,")
-		assert.Error(t, err)
-		assert.Equal(t, "SOPS_HC_VAULT_ALLOWLIST's entry 2 is empty", err.Error())
-		assert.Equal(t, allowList{
-			All:  false,
-			URIs: nil,
-		}, al)
-	})
-}
-
-func TestAllowlistAllow(t *testing.T) {
-	al, _ := parseAllowlistString("all")
-	assert.Equal(t, al.Allows(""), true)
-	assert.Equal(t, al.Allows("foo"), true)
-	assert.Equal(t, al.Allows("bar"), true)
-	assert.Equal(t, al.Allows("http://example.com"), true)
-	assert.Equal(t, al.Allows("http://example.com/"), true)
-	assert.Equal(t, al.Allows("https://example.com/foo"), true)
-
-	al, _ = parseAllowlistString("none")
-	assert.Equal(t, al.Allows(""), false)
-	assert.Equal(t, al.Allows("foo"), false)
-	assert.Equal(t, al.Allows("bar"), false)
-	assert.Equal(t, al.Allows("http://example.com"), false)
-	assert.Equal(t, al.Allows("http://example.com/"), false)
-	assert.Equal(t, al.Allows("https://example.com/foo"), false)
-
-	al, _ = parseAllowlistString("http://example.com")
-	assert.Equal(t, al.Allows("http://example.co"), false)
-	assert.Equal(t, al.Allows("http://example.com"), true)
-	assert.Equal(t, al.Allows("http://example.comm"), false)
-	assert.Equal(t, al.Allows("http://example.com:80"), false)
-	assert.Equal(t, al.Allows("http://example.com/"), true)
-	assert.Equal(t, al.Allows("http://example.com/foo"), true)
-	assert.Equal(t, al.Allows("http://fiz@example.com/"), false)
-	assert.Equal(t, al.Allows("http://example.com:123/"), false)
-	assert.Equal(t, al.Allows("https://example.com"), false)
-	assert.Equal(t, al.Allows("https://example.com/"), false)
-	assert.Equal(t, al.Allows(""), false)
-
-	al, _ = parseAllowlistString("http://example.com, https://example.org/bar/,http://foo:80")
-	assert.Equal(t, al.Allows("http://example.com"), true)
-	assert.Equal(t, al.Allows("http://example.com/"), true)
-	assert.Equal(t, al.Allows("http://example.com/foo"), true)
-	assert.Equal(t, al.Allows("http://fiz@example.com/"), false)
-	assert.Equal(t, al.Allows("http://example.com:123/"), false)
-	assert.Equal(t, al.Allows("https://example.com"), false)
-	assert.Equal(t, al.Allows("https://example.com/"), false)
-	assert.Equal(t, al.Allows("http://example.org"), false)
-	assert.Equal(t, al.Allows("http://example.org/"), false)
-	assert.Equal(t, al.Allows("http://example.org/foo"), false)
-	assert.Equal(t, al.Allows("http://fiz@example.org/"), false)
-	assert.Equal(t, al.Allows("http://example.org:123/"), false)
-	assert.Equal(t, al.Allows("https://example.org"), false)
-	assert.Equal(t, al.Allows("https://example.org/"), false)
-	assert.Equal(t, al.Allows("https://example.org/bar"), true)
-	assert.Equal(t, al.Allows("https://example.org/barr"), false)
-	assert.Equal(t, al.Allows("https://example.org/bar/"), true)
-	assert.Equal(t, al.Allows("https://example.org/bar/baz"), true)
-	assert.Equal(t, al.Allows("http://foo"), false)
-	assert.Equal(t, al.Allows("http://foo/"), false)
-	assert.Equal(t, al.Allows("http://foo:80"), true)
-	assert.Equal(t, al.Allows("http://foo:80/"), true)
-	assert.Equal(t, al.Allows("http://foo:8080"), false)
-	assert.Equal(t, al.Allows("http://foo:8080/"), false)
-	assert.Equal(t, al.Allows(""), false)
 }

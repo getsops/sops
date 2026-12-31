@@ -9,8 +9,8 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"fmt"
-	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/getsops/sops/v3"
@@ -52,28 +52,33 @@ func NewCipher() Cipher {
 	}
 }
 
-var encre = regexp.MustCompile(`^ENC\[AES256_GCM,data:(.+),iv:(.+),tag:(.+),type:(.+)\]`)
-
+// parse splits a value of the form ENC[AES256_GCM,data:...,iv:...,tag:...,type:...].
+// It does not use a regular expression since these are slow for long values.
 func parse(value string) (*encryptedValue, error) {
-	matches := encre.FindStringSubmatch(value)
-	if matches == nil {
+	var fields [4]string
+	rest, ok := strings.CutPrefix(value, "ENC[AES256_GCM,data:")
+	for i, end := range []string{",iv:", ",tag:", ",type:", "]"} {
+		var found bool
+		fields[i], rest, found = strings.Cut(rest, end)
+		ok = ok && found && fields[i] != "" && !strings.Contains(fields[i], "\n")
+	}
+	if !ok {
 		return nil, fmt.Errorf("Input string %s does not match sops' data format", value)
 	}
-	data, err := base64.StdEncoding.DecodeString(matches[1])
+	data, err := base64.StdEncoding.DecodeString(fields[0])
 	if err != nil {
 		return nil, fmt.Errorf("Error base64-decoding data: %s", err)
 	}
-	iv, err := base64.StdEncoding.DecodeString(matches[2])
+	iv, err := base64.StdEncoding.DecodeString(fields[1])
 	if err != nil {
 		return nil, fmt.Errorf("Error base64-decoding iv: %s", err)
 	}
-	tag, err := base64.StdEncoding.DecodeString(matches[3])
+	tag, err := base64.StdEncoding.DecodeString(fields[2])
 	if err != nil {
 		return nil, fmt.Errorf("Error base64-decoding tag: %s", err)
 	}
-	datatype := string(matches[4])
 
-	return &encryptedValue{data, iv, tag, datatype}, nil
+	return &encryptedValue{data, iv, tag, fields[3]}, nil
 }
 
 // Decrypt takes a sops-format value string and a key and returns the decrypted value and a stash value
@@ -107,8 +112,6 @@ func (c Cipher) Decrypt(ciphertext string, key []byte, additionalData string) (p
 		plaintext, err = strconv.Atoi(decryptedValue)
 	case "float":
 		plaintext, err = strconv.ParseFloat(decryptedValue, 64)
-	case "bytes":
-		plaintext = decryptedBytes
 	case "bool":
 		plaintext, err = strconv.ParseBool(decryptedValue)
 	case "time":
@@ -120,8 +123,11 @@ func (c Cipher) Decrypt(ciphertext string, key []byte, additionalData string) (p
 	default:
 		return nil, fmt.Errorf("Unknown datatype: %s", encryptedValue.datatype)
 	}
+	if err != nil {
+		return nil, err
+	}
 	c.stash[stashKey{plaintext: plaintext, additionalData: additionalData}] = encryptedValue.iv
-	return plaintext, err
+	return plaintext, nil
 }
 
 func isEmpty(value interface{}) bool {
@@ -147,14 +153,14 @@ func (c Cipher) Encrypt(plaintext interface{}, key []byte, additionalData string
 		return "", fmt.Errorf("Could not initialize AES GCM encryption cipher: %s", err)
 	}
 	var iv []byte
-	if stash, ok := c.stash[stashKey{plaintext: plaintext, additionalData: additionalData}]; !ok {
+	if stash, ok := c.stash[stashKey{plaintext: plaintext, additionalData: additionalData}]; ok && len(stash) == nonceSize {
+		iv = stash
+	} else {
 		iv = make([]byte, nonceSize)
 		_, err = rand.Read(iv)
 		if err != nil {
 			return "", fmt.Errorf("Could not generate random bytes for IV: %s", err)
 		}
-	} else {
-		iv = stash
 	}
 	gcm, err := cipher.NewGCMWithNonceSize(aescipher, nonceSize)
 	if err != nil {

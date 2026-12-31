@@ -440,6 +440,34 @@ func TestIndent1(t *testing.T) {
 	assert.Equal(t, INDENT_1_OUT, bytes)
 }
 
+func TestMultilineStringWithLeadingTab(t *testing.T) {
+	value := "\tfoo\n\tbar\n"
+	branches := sops.TreeBranches{
+		sops.TreeBranch{
+			sops.TreeItem{Key: "value", Value: value},
+			sops.TreeItem{Key: "list", Value: []interface{}{value, "baz"}},
+			sops.TreeItem{Key: value, Value: "key"},
+		},
+	}
+	expected := `value: "\tfoo\n\tbar\n"
+list:
+    - "\tfoo\n\tbar\n"
+    - baz
+? "\tfoo\n\tbar\n"
+: key
+`
+	bytes, err := (&Store{}).EmitPlainFile(branches)
+	assert.Nil(t, err)
+	assert.Equal(t, expected, string(bytes))
+	result, err := (&Store{}).LoadPlainFile(bytes)
+	assert.Nil(t, err)
+	assert.Equal(t, branches, result)
+
+	bytes, err = (&Store{}).EmitValue(value)
+	assert.Nil(t, err)
+	assert.Equal(t, "\"\\tfoo\\n\\tbar\\n\"\n", string(bytes))
+}
+
 func TestHasSopsTopLevelKey(t *testing.T) {
 	ok := (&Store{}).HasSopsTopLevelKey(sops.TreeBranch{
 		sops.TreeItem{
@@ -476,4 +504,37 @@ rootunique:
 	assert.NotNil(t, err)
 	assert.Equal(t, `yaml: unmarshal errors:
   line 3: mapping key "hello" already defined at line 2`, err.Error())
+}
+
+func TestRecursiveAliases(t *testing.T) {
+	data := `
+foo: bar
+---
+a: &a [*a]
+`
+	s := new(Store)
+	_, err := s.LoadPlainFile([]byte(data))
+	assert.NotNil(t, err)
+	assert.Equal(t, `Error unmarshaling input YAML: Anchor "a" value contains itself.`, err.Error())
+}
+
+func TestBillionLaughs(t *testing.T) {
+	// https://en.wikipedia.org/wiki/Billion_laughs_attack#Variations
+	data := `
+foo: bar
+---
+a: &a ["lol","lol","lol","lol","lol","lol","lol","lol","lol","lol"]
+b: &b [*a,*a,*a,*a,*a,*a,*a,*a,*a,*a]
+c: &c [*b,*b,*b,*b,*b,*b,*b,*b,*b,*b]
+d: &d [*c,*c,*c,*c,*c,*c,*c,*c,*c,*c]
+e: &e [*d,*d,*d,*d,*d,*d,*d,*d,*d,*d]
+f: &f [*e,*e,*e,*e,*e,*e,*e,*e,*e,*e]
+g: &g [*f,*f,*f,*f,*f,*f,*f,*f,*f,*f]
+h: &h [*g,*g,*g,*g,*g,*g,*g,*g,*g,*g]
+i: &i [*h,*h,*h,*h,*h,*h,*h,*h,*h,*h]
+`
+	s := new(Store)
+	_, err := s.LoadPlainFile([]byte(data))
+	assert.NotNil(t, err)
+	assert.Equal(t, "Error unmarshaling input YAML: Document contains excessive aliasing.", err.Error())
 }

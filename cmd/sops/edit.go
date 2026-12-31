@@ -23,19 +23,24 @@ import (
 )
 
 type editOpts struct {
-	Cipher          sops.Cipher
-	InputStore      common.Store
-	OutputStore     common.Store
-	InputPath       string
-	IgnoreMAC       bool
-	KeyServices     []keyservice.KeyServiceClient
-	DecryptionOrder []string
-	ShowMasterKeys  bool
+	Cipher                    sops.Cipher
+	InputStore                common.Store
+	OutputStore               common.Store
+	InputPath                 string
+	IgnoreMAC                 bool
+	KeyServices               []keyservice.KeyServiceClient
+	DecryptionOrder           []string
+	ShowMasterKeys            bool
+	AcceptUnencryptedComments bool
+	// loadedFileState, if non-nil, receives the state of the file as it was
+	// before the file was loaded. The caller checks it once immediately
+	// before writing the edited result.
+	loadedFileState **common.FileState
 }
 
 type editExampleOpts struct {
 	editOpts
-	encryptConfig
+	common.EncryptConfig
 }
 
 type runEditorUntilOkOpts struct {
@@ -59,7 +64,7 @@ func editExample(opts editExampleOpts) ([]byte, error) {
 	}
 	tree := sops.Tree{
 		Branches: branches,
-		Metadata: metadataFromEncryptionConfig(opts.encryptConfig),
+		Metadata: common.MetadataFromEncryptionConfig(opts.EncryptConfig),
 		FilePath: path,
 	}
 
@@ -73,6 +78,11 @@ func editExample(opts editExampleOpts) ([]byte, error) {
 }
 
 func edit(opts editOpts) ([]byte, error) {
+	// Capture the file's state before loading it, so that any change made
+	// while loading, during decryption, or while editing is detected before
+	// writing.
+	loaded, stateErr := common.CaptureFileState(opts.InputPath)
+
 	// Load the file
 	tree, err := common.LoadEncryptedFileWithBugFixes(common.GenericDecryptOpts{
 		Cipher:      opts.Cipher,
@@ -84,19 +94,71 @@ func edit(opts editOpts) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if stateErr != nil {
+		return nil, common.NewExitError(fmt.Sprintf("Could not read input file: %s", stateErr), codes.CouldNotReadInputFile)
+	}
+	if opts.loadedFileState != nil {
+		*opts.loadedFileState = loaded
+	}
+
 	// Decrypt the file
 	dataKey, err := common.DecryptTree(common.DecryptTreeOpts{
-		Cipher:          opts.Cipher,
-		IgnoreMac:       opts.IgnoreMAC,
-		Tree:            tree,
-		KeyServices:     opts.KeyServices,
-		DecryptionOrder: opts.DecryptionOrder,
+		Cipher:                    opts.Cipher,
+		IgnoreMac:                 opts.IgnoreMAC,
+		Tree:                      tree,
+		KeyServices:               opts.KeyServices,
+		DecryptionOrder:           opts.DecryptionOrder,
+		AcceptUnencryptedComments: opts.AcceptUnencryptedComments,
 	})
 	if err != nil {
 		return nil, err
 	}
 
 	return editTree(opts, tree, dataKey)
+}
+
+// rejectChangedFile checks whether the file has changed since loaded was
+// captured. If it has, or the file can no longer be inspected, the edited
+// result is saved beside the file and an error is returned so the caller does
+// not overwrite the change.
+func rejectChangedFile(loaded *common.FileState, edited []byte) error {
+	changed, err := loaded.Changed()
+	if !changed {
+		return nil
+	}
+
+	path := loaded.Path()
+	saved, saveErr := preserveEditedResult(path, edited)
+	reason := "changed while it was being edited"
+	if err != nil {
+		reason = fmt.Sprintf("could not be checked after editing (%s)", err)
+	}
+	if saveErr != nil {
+		return common.NewExitError(fmt.Sprintf("%s %s, and the edited result could not be saved: %s. The file was not overwritten.", path, reason, saveErr), codes.CouldNotWriteOutputFile)
+	}
+	return common.NewExitError(fmt.Sprintf("%s %s. It was left unchanged, and the edited result was saved to %s.", path, reason, saved), codes.CouldNotWriteOutputFile)
+}
+
+// preserveEditedResult writes content to a new file in the same directory as
+// path and returns that file's name. The file is created with owner-only
+// permissions, and the extension of path is kept so the format can still be
+// detected.
+func preserveEditedResult(path string, content []byte) (string, error) {
+	// Reserve a unique name, then let the common write helper create the file.
+	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".sops-edit-*"+filepath.Ext(path))
+	if err != nil {
+		return "", err
+	}
+	name := f.Name()
+	if err := f.Close(); err != nil {
+		os.Remove(name)
+		return "", err
+	}
+	if err := common.WriteFileOrStdout(name, content, false, common.OutputModeOwnerAlways); err != nil {
+		os.Remove(name)
+		return "", err
+	}
+	return name, nil
 }
 
 type cancelError struct{}
@@ -138,8 +200,8 @@ func editTree(opts editOpts, tree *sops.Tree, dataKey []byte) ([]byte, error) {
 
 	tmpfileName := tmpfile.Name()
 
-	// Catch when the user presses Ctrl+C, or kills SOPS.
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGINT, syscall.SIGTERM, syscall.SIGKILL)
+	// Catch when the user presses Ctrl+C, closes the terminal, or kills SOPS.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGINT, syscall.SIGTERM, syscall.SIGKILL, syscall.SIGHUP)
 	defer stop()
 
 	result := make(chan editTreeResult, 1)
@@ -192,41 +254,75 @@ func editTreeImpl(tmpfile *os.File, tmpfileName string, opts editOpts, tree *sop
 		return createError(err)
 	}
 
-	// Let the user edit the file
-	err = runEditorUntilOk(runEditorUntilOkOpts{
-		InputStore:     opts.InputStore,
-		OutputStore:    opts.OutputStore,
-		OriginalHash:   origHash,
-		TmpFileName:    tmpfileName,
-		ShowMasterKeys: opts.ShowMasterKeys,
-		Tree:           tree})
-	if err != nil {
-		return createError(err)
+	oldKeyGroups, oldShamirThreshold := tree.Metadata.KeyGroups, tree.Metadata.ShamirThreshold
+
+	for {
+		// Let the user edit the file
+		err = runEditorUntilOk(runEditorUntilOkOpts{
+			InputStore:     opts.InputStore,
+			OutputStore:    opts.OutputStore,
+			OriginalHash:   origHash,
+			TmpFileName:    tmpfileName,
+			ShowMasterKeys: opts.ShowMasterKeys,
+			Tree:           tree})
+		if err != nil {
+			return createError(err)
+		}
+
+		encryptedFile, err := encryptEditedTree(opts, tree, dataKey, oldKeyGroups, oldShamirThreshold)
+		if err == nil {
+			return editTreeResult{
+				value: encryptedFile,
+				err:   nil,
+			}
+		}
+		log.WithField(
+			"error",
+			err,
+		).Error("Could not encrypt the edited file. " + pressKeyMsg)
+		if waitForKeyPress() != nil {
+			// Nobody can retry, so report why the encryption failed
+			return createError(err)
+		}
+	}
+}
+
+func encryptEditedTree(opts editOpts, tree *sops.Tree, dataKey []byte, oldKeyGroups []sops.KeyGroup, oldShamirThreshold int) ([]byte, error) {
+	// If the user changed the master keys, the data key has to be encrypted again
+	keysChanged := tree.Metadata.ShamirThreshold != oldShamirThreshold
+	for _, diff := range common.DiffKeyGroups(oldKeyGroups, tree.Metadata.KeyGroups, false) {
+		keysChanged = keysChanged || len(diff.Added) > 0 || len(diff.Removed) > 0
+	}
+	if keysChanged {
+		errs := tree.Metadata.UpdateMasterKeysWithKeyServices(dataKey, opts.KeyServices)
+		if len(errs) > 0 {
+			return nil, common.NewExitError(fmt.Sprintf("Error encrypting the data key with one or more master keys: %s", errs), codes.CouldNotRetrieveKey)
+		}
 	}
 
 	// Encrypt the file
-	err = common.EncryptTree(common.EncryptTreeOpts{
+	err := common.EncryptTree(common.EncryptTreeOpts{
 		DataKey: dataKey, Tree: tree, Cipher: opts.Cipher,
 	})
 	if err != nil {
-		return createError(err)
+		return nil, err
 	}
 
 	// Output the file
 	encryptedFile, err := opts.OutputStore.EmitEncryptedFile(*tree)
 	if err != nil {
-		return createError(common.NewExitError(fmt.Sprintf("Could not marshal tree: %s", err), codes.ErrorDumpingTree))
+		return nil, common.NewExitError(fmt.Sprintf("Could not marshal tree: %s", err), codes.ErrorDumpingTree)
 	}
-	return editTreeResult{
-		value: encryptedFile,
-		err:   nil,
-	}
+	return encryptedFile, nil
 }
 
 const pressKeyMsg = "Press enter to return to the editor, or Ctrl+C to exit."
 
-func waitForKeyPress() {
-	bufio.NewReader(os.Stdin).ReadByte()
+func waitForKeyPress() error {
+	if _, err := bufio.NewReader(os.Stdin).ReadByte(); err != nil {
+		return common.NewExitError(fmt.Sprintf("Could not wait for a key press: %s", err), codes.CouldNotReadInputFile)
+	}
+	return nil
 }
 
 func runEditorUntilOk(opts runEditorUntilOkOpts) error {
@@ -252,35 +348,46 @@ func runEditorUntilOk(opts runEditorUntilOkOpts) error {
 				"error",
 				err,
 			).Errorf("Could not load tree, probably due to invalid syntax. " + pressKeyMsg)
-			waitForKeyPress()
+			if err := waitForKeyPress(); err != nil {
+				return err
+			}
 			continue
 		}
 		if opts.ShowMasterKeys {
 			// The file is not actually encrypted, but it contains SOPS
 			// metadata
 			t, err := opts.InputStore.LoadEncryptedFile(edited)
+			if err == nil {
+				err = t.Metadata.CheckRegexes()
+			}
 			if err != nil {
 				log.WithField(
 					"error",
 					err,
 				).Errorf("SOPS metadata is invalid. " + pressKeyMsg)
-				waitForKeyPress()
+				if err := waitForKeyPress(); err != nil {
+					return err
+				}
 				continue
 			}
 			// Replace the whole tree, because otherwise newBranches would
-			// contain the SOPS metadata
-			opts.Tree = &t
+			// contain the SOPS metadata. The caller's tree has to be updated
+			// in place, since the caller encrypts and emits that tree.
+			t.FilePath = opts.Tree.FilePath
+			*opts.Tree = t
 		} else {
 			if userErr, _ := validateFileForEncryption(opts.OutputStore, newBranches); userErr != nil {
 				log.WithField(
 					"error",
 					userErr.UserError(),
 				).Errorf("Tree not valid for encryption. " + pressKeyMsg)
-				waitForKeyPress()
+				if err := waitForKeyPress(); err != nil {
+					return err
+				}
 				continue
 			}
+			opts.Tree.Branches = newBranches
 		}
-		opts.Tree.Branches = newBranches
 		needVersionUpdated, err := version.AIsNewerThanB(version.Version, opts.Tree.Metadata.Version)
 		if err != nil {
 			return common.NewExitError(fmt.Sprintf("Failed to compare document version %q with program version %q: %v", opts.Tree.Metadata.Version, version.Version, err), codes.FailedToCompareVersions)
@@ -290,7 +397,9 @@ func runEditorUntilOk(opts runEditorUntilOkOpts) error {
 		}
 		if opts.Tree.Metadata.MasterKeyCount() == 0 {
 			log.Error("No master keys were provided, so sops can't encrypt the file. " + pressKeyMsg)
-			waitForKeyPress()
+			if err := waitForKeyPress(); err != nil {
+				return err
+			}
 			continue
 		}
 		break
