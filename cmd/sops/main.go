@@ -1761,6 +1761,108 @@ func main() {
 				return nil
 			},
 		},
+		{
+			Name:      "replace",
+			Usage:     "replace the contents of an encrypted file with the ones of an unencrypted file, or of stdin if --stdin is used. The unencrypted contents must have the same format as the encrypted file. The data key is kept",
+			ArgsUsage: `file [ plaintext-file ]`,
+			Flags: concatFlags([]cli.Flag{
+				cli.BoolFlag{
+					Name:  "stdin",
+					Usage: "read the unencrypted contents from stdin; the 'plaintext-file' argument is not needed in this case",
+				},
+				cli.StringFlag{
+					Name:  "input-type",
+					Usage: "currently json, yaml, dotenv, ini and binary are supported. If not set, sops will use the encrypted file's extension to determine the type",
+				},
+				cli.StringFlag{
+					Name:   "decryption-order",
+					Usage:  "comma separated list of decryption key types",
+					EnvVar: "SOPS_DECRYPTION_ORDER",
+				},
+				cli.BoolFlag{
+					Name:  "idempotent",
+					Usage: "do nothing if the encrypted file already has the given contents",
+				},
+				outputMode,
+			}, keyserviceFlags, acceptUnencryptedCommentsFlags),
+			Action: func(c *cli.Context) error {
+				warnGlobalFlagsShadowedBySubcommand(c)
+				if c.GlobalBool("verbose") {
+					logging.SetLevel(logrus.DebugLevel)
+				}
+				err := checkFileFlags(false, c.String("output-mode"), false, true)
+				if err != nil {
+					return toExitError(err)
+				}
+				if c.Bool("stdin") {
+					if c.NArg() != 1 {
+						return common.NewExitError("Error: need precisely 1 positional argument, the encrypted file, since --stdin is used.", codes.NoFileSpecified)
+					}
+				} else {
+					if c.NArg() != 2 {
+						return common.NewExitError("Error: need precisely 2 positional arguments, the encrypted file and the unencrypted file. Use --stdin to read the unencrypted contents from stdin.", codes.NoFileSpecified)
+					}
+				}
+				fileName, err := filepath.Abs(c.Args()[0])
+				if err != nil {
+					return toExitError(err)
+				}
+
+				// The file is written back in the format it was read in
+				store, err := storeForType(c, fileName, c.String("input-type"), "input-type")
+				if err != nil {
+					return toExitError(err)
+				}
+				svcs := keyservices(c)
+
+				var plaintext []byte
+				if c.Bool("stdin") {
+					plaintext, err = io.ReadAll(os.Stdin)
+				} else {
+					plaintextFile := c.Args()[1]
+					// This has to be checked explicitly since any content, including
+					// an encrypted file, is valid for the binary format
+					if isSameFile(fileName, plaintextFile) {
+						return common.NewExitError("Error: the unencrypted file must not be the encrypted file itself", codes.ErrorGeneric)
+					}
+					plaintext, err = os.ReadFile(plaintextFile)
+				}
+				if err != nil {
+					return common.NewExitError(fmt.Sprintf("Error reading unencrypted contents: %s", err), codes.CouldNotReadInputFile)
+				}
+
+				order, err := decryptionOrder(c.String("decryption-order"))
+				if err != nil {
+					return toExitError(err)
+				}
+				output, changed, err := replace(replaceOpts{
+					Store:                     store,
+					InputPath:                 fileName,
+					Cipher:                    aes.NewCipher(),
+					KeyServices:               svcs,
+					DecryptionOrder:           order,
+					Plaintext:                 plaintext,
+					AcceptUnencryptedComments: c.Bool("accept-unencrypted-comments"),
+				})
+				if err != nil {
+					return toExitError(err)
+				}
+
+				if !changed && c.Bool("idempotent") {
+					log.Info("File not written due to no change")
+					return nil
+				}
+
+				// We open the file *after* the operations on the tree have been
+				// executed to avoid truncating it when there's errors
+				err = common.WriteFileInplace(fileName, output, c.String("output-mode"))
+				if err != nil {
+					return toExitError(err)
+				}
+				log.Info("File written successfully")
+				return nil
+			},
+		},
 	}
 	app.Flags = concatFlags([]cli.Flag{
 		cli.BoolFlag{
@@ -2488,6 +2590,13 @@ func inputStore(context *cli.Context, path string) (common.Store, error) {
 }
 
 func outputStore(context *cli.Context, path string) (common.Store, error) {
+	return storeForType(context, path, context.String("output-type"), "output-type")
+}
+
+// storeForType returns the store for fileType or, if fileType is empty, for the
+// extension of path. The store applies --indent, so it can be used for output.
+// flagName is the name of the flag that fileType comes from.
+func storeForType(context *cli.Context, path string, fileType string, flagName string) (common.Store, error) {
 	storesConf, err := loadStoresConfig(context, path)
 	if err != nil {
 		return nil, err
@@ -2499,9 +2608,9 @@ func outputStore(context *cli.Context, path string) (common.Store, error) {
 		storesConf.JSONBinary.Indent = indent
 	}
 
-	store, err := common.DefaultStoreForPathOrFormat(storesConf, path, context.String("output-type"))
+	store, err := common.DefaultStoreForPathOrFormat(storesConf, path, fileType)
 	if err != nil {
-		return nil, fmt.Errorf("invalid --output-type: %w", err)
+		return nil, fmt.Errorf("invalid --%s: %w", flagName, err)
 	}
 	return store, nil
 }

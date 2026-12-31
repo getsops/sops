@@ -1039,3 +1039,8 @@ func TestSerializeMetadata(t *testing.T) {
 	}
 	assert.Equal(t, "example-tenant", contextValue, "KMS encryption context value must be a string, not a pointer")
 }
+
+func TestGoToSopsNonStringMapKeyReturnsError(t *testing.T) {
+	_, err := goToSops(map[int]string{1: "a"})
+	assert.ErrorContains(t, err, "non-string")
+}
