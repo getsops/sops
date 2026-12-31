@@ -755,6 +755,33 @@ func TestLoadConfigFileWithoutDestinationRules(t *testing.T) {
 	assert.NotErrorIs(t, err, ErrNoMatchingDestination)
 }
 
+func TestPathRegexRelativeToConfigDir(t *testing.T) {
+	config := parseConfigFile([]byte(`
+creation_rules:
+  - path_regex: ^secrets/
+    pgp: relative
+  - pgp: fallback
+`), t)
+
+	for _, tc := range []struct {
+		confPath string
+		filePath string
+		expected string
+	}{
+		{"/conf/.sops.yaml", "/conf/secrets/a.yaml", "relative"},
+		{"/conf/.sops.yaml", "/conf/other/secrets/a.yaml", "fallback"},
+		{"/conf/.sops.yaml", "/secrets/a.yaml", "fallback"},
+		{"/.sops.yaml", "/secrets/a.yaml", "relative"},
+		{"/.sops.yaml", "/other/secrets/a.yaml", "fallback"},
+	} {
+		t.Run(tc.confPath+" "+tc.filePath, func(t *testing.T) {
+			conf, err := parseCreationRuleForFile(config, tc.confPath, tc.filePath, nil)
+			assert.NoError(t, err)
+			assert.Equal(t, tc.expected, conf.KeyGroups[0][0].ToString())
+		})
+	}
+}
+
 func TestCreationRuleNativeKeyLists(t *testing.T) {
 	var sampleConfigWithNativeKeyLists = []byte(`
 creation_rules:

@@ -324,9 +324,7 @@ func SerializeMetadata(data sops.Tree, opts MetadataOpts) (sops.TreeBranches, er
 			}
 			newBranch = append(newBranch, item)
 		}
-		for _, item := range md {
-			newBranch = append(newBranch, item)
-		}
+		newBranch = append(newBranch, md...)
 		result = append(result, newBranch)
 	}
 	return result, nil

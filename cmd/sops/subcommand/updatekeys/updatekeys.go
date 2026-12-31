@@ -124,7 +124,8 @@ func updateFile(opts Opts) error {
 	// that stay keep their ciphertext and only added keys are encrypted. With
 	// several groups each key encrypts a Shamir share, and the shares are
 	// split again, so every key is encrypted anew.
-	if len(oldGroups) == 1 && len(conf.KeyGroups) == 1 {
+	// An empty group is left to UpdateMasterKeys, which rejects it.
+	if len(oldGroups) == 1 && len(conf.KeyGroups) == 1 && len(conf.KeyGroups[0]) > 0 {
 		keepEncryptedKeys(conf.KeyGroups[0], oldGroups[0])
 		var added sops.KeyGroup
 		for _, key := range conf.KeyGroups[0] {
