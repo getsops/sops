@@ -223,10 +223,11 @@ func TestMasterKey_EncryptIfNeeded(t *testing.T) {
 }
 
 func TestCredentials_ApplyToMasterKey(t *testing.T) {
-	basicCred := auth.NewBasicCredentialsBuilder().
+	basicCred, err := auth.NewBasicCredentialsBuilder().
 		WithAk("test-ak").
 		WithSk("test-sk").
-		Build()
+		SafeBuild()
+	assert.NoError(t, err)
 	cred := NewCredentials(basicCred)
 	key, err := NewMasterKey(testKeyID1)
 	assert.NoError(t, err)

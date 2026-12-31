@@ -1,6 +1,8 @@
 package publish
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -85,7 +87,11 @@ func (vaultd *VaultDestination) UploadUnencrypted(data map[string]interface{}, f
 		if vaultd.kvVersion == 2 {
 			existingData = existingSecret.Data["data"]
 		}
-		if cmp.Equal(data, existingData) {
+		normalizedData, err := normalize(data)
+		if err != nil {
+			return err
+		}
+		if cmp.Equal(normalizedData, existingData) {
 			log.Infof("Secret in %s is already up-to-date.\n", secretsPath)
 			return nil
 		}
@@ -105,4 +111,18 @@ func (vaultd *VaultDestination) UploadUnencrypted(data map[string]interface{}, f
 	}
 
 	return nil
+}
+
+// normalize converts data to the types that the Vault client uses for data it reads, for example
+// json.Number instead of int, or string instead of time.Time.
+func normalize(data map[string]interface{}) (map[string]interface{}, error) {
+	encoded, err := json.Marshal(data)
+	if err != nil {
+		return nil, err
+	}
+	var normalized map[string]interface{}
+	decoder := json.NewDecoder(bytes.NewReader(encoded))
+	decoder.UseNumber()
+	err = decoder.Decode(&normalized)
+	return normalized, err
 }

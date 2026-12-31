@@ -11,21 +11,8 @@ import (
 	"github.com/getsops/sops/v3/cmd/sops/common"
 	"github.com/getsops/sops/v3/keyservice"
 	"github.com/getsops/sops/v3/stores"
-	"github.com/getsops/sops/v3/version"
 	"github.com/mitchellh/go-wordwrap"
 )
-
-type encryptConfig struct {
-	UnencryptedSuffix       string
-	EncryptedSuffix         string
-	UnencryptedRegex        string
-	EncryptedRegex          string
-	UnencryptedCommentRegex string
-	EncryptedCommentRegex   string
-	MACOnlyEncrypted        bool
-	KeyGroups               []sops.KeyGroup
-	GroupThreshold          int
-}
 
 type encryptOpts struct {
 	Cipher        sops.Cipher
@@ -34,7 +21,7 @@ type encryptOpts struct {
 	InputPath     string
 	ReadFromStdin bool
 	KeyServices   []keyservice.KeyServiceClient
-	encryptConfig
+	common.EncryptConfig
 }
 
 type fileAlreadyEncryptedError struct{}
@@ -78,21 +65,6 @@ func validateFileForEncryption(outputStore sops.Store, branches []sops.TreeBranc
 	return nil, 0
 }
 
-func metadataFromEncryptionConfig(config encryptConfig) sops.Metadata {
-	return sops.Metadata{
-		KeyGroups:               config.KeyGroups,
-		UnencryptedSuffix:       config.UnencryptedSuffix,
-		EncryptedSuffix:         config.EncryptedSuffix,
-		UnencryptedRegex:        config.UnencryptedRegex,
-		EncryptedRegex:          config.EncryptedRegex,
-		UnencryptedCommentRegex: config.UnencryptedCommentRegex,
-		EncryptedCommentRegex:   config.EncryptedCommentRegex,
-		MACOnlyEncrypted:        config.MACOnlyEncrypted,
-		Version:                 version.Version,
-		ShamirThreshold:         config.GroupThreshold,
-	}
-}
-
 func encrypt(opts encryptOpts) (encryptedFile []byte, err error) {
 	// Load the file
 	var fileBytes []byte
@@ -120,7 +92,7 @@ func encrypt(opts encryptOpts) (encryptedFile []byte, err error) {
 	}
 	tree := sops.Tree{
 		Branches: branches,
-		Metadata: metadataFromEncryptionConfig(opts.encryptConfig),
+		Metadata: common.MetadataFromEncryptionConfig(opts.EncryptConfig),
 		FilePath: path,
 	}
 	dataKey, errs := tree.GenerateDataKeyWithKeyServices(opts.KeyServices)

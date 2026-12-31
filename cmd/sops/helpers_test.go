@@ -76,7 +76,7 @@ func encryptTestFile(t *testing.T, plaintext string, groups []sops.KeyGroup) str
 		OutputStore: store,
 		InputPath:   path,
 		KeyServices: testKeyServices(),
-		encryptConfig: encryptConfig{
+		EncryptConfig: common.EncryptConfig{
 			KeyGroups:         groups,
 			UnencryptedSuffix: sops.DefaultUnencryptedSuffix,
 		},

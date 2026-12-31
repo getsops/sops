@@ -744,6 +744,44 @@ func TestLoadConfigFileWithVaultDestinationRules(t *testing.T) {
 	assert.Contains(t, conf.Destination.Path("barfoo"), "/v1/kv/barfoo/barfoo")
 }
 
+func TestLoadConfigFileWithNoMatchingDestinationRule(t *testing.T) {
+	_, err := parseDestinationRuleForFile(parseConfigFile(sampleConfigWithVaultDestinationRules, t), "other/barfoo", nil)
+	assert.ErrorIs(t, err, ErrNoMatchingDestination)
+}
+
+func TestLoadConfigFileWithoutDestinationRules(t *testing.T) {
+	_, err := parseDestinationRuleForFile(parseConfigFile(sampleConfig, t), "foobar2000", nil)
+	assert.EqualError(t, err, "error loading config: no destination rules found in config")
+	assert.NotErrorIs(t, err, ErrNoMatchingDestination)
+}
+
+func TestPathRegexRelativeToConfigDir(t *testing.T) {
+	config := parseConfigFile([]byte(`
+creation_rules:
+  - path_regex: ^secrets/
+    pgp: relative
+  - pgp: fallback
+`), t)
+
+	for _, tc := range []struct {
+		confPath string
+		filePath string
+		expected string
+	}{
+		{"/conf/.sops.yaml", "/conf/secrets/a.yaml", "relative"},
+		{"/conf/.sops.yaml", "/conf/other/secrets/a.yaml", "fallback"},
+		{"/conf/.sops.yaml", "/secrets/a.yaml", "fallback"},
+		{"/.sops.yaml", "/secrets/a.yaml", "relative"},
+		{"/.sops.yaml", "/other/secrets/a.yaml", "fallback"},
+	} {
+		t.Run(tc.confPath+" "+tc.filePath, func(t *testing.T) {
+			conf, err := parseCreationRuleForFile(config, tc.confPath, tc.filePath, nil)
+			assert.NoError(t, err)
+			assert.Equal(t, tc.expected, conf.KeyGroups[0][0].ToString())
+		})
+	}
+}
+
 func TestCreationRuleNativeKeyLists(t *testing.T) {
 	var sampleConfigWithNativeKeyLists = []byte(`
 creation_rules:
