@@ -2292,7 +2292,11 @@ func getEncryptConfig(c *cli.Context, fileName string, inputStore common.Store, 
 	macOnlyEncrypted := c.GlobalBool("mac-only-encrypted") || c.Bool("mac-only-encrypted")
 	var err error
 	if optionalConfig == nil {
-		optionalConfig, err = loadConfig(c, fileName, nil)
+		kmsEncryptionContext, err := parseEncryptionContext(c)
+		if err != nil {
+			return common.EncryptConfig{}, err
+		}
+		optionalConfig, err = loadConfig(c, fileName, kmsEncryptionContext)
 		if err != nil {
 			return common.EncryptConfig{}, toExitError(err)
 		}
