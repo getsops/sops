@@ -1,6 +1,7 @@
 package common
 
 import (
+	"crypto/subtle"
 	"fmt"
 	"io"
 	"os"
@@ -37,6 +38,36 @@ const (
 	// The default value for hte CLI --output-mode option. Must be one of the above options.
 	DefaultOutputMode = OutputModeDefault
 )
+
+// EncryptConfig contains the settings that are used to encrypt a file.
+type EncryptConfig struct {
+	UnencryptedSuffix       string
+	EncryptedSuffix         string
+	UnencryptedRegex        string
+	EncryptedRegex          string
+	UnencryptedCommentRegex string
+	EncryptedCommentRegex   string
+	MACOnlyEncrypted        bool
+	KeyGroups               []sops.KeyGroup
+	GroupThreshold          int
+}
+
+// MetadataFromEncryptionConfig returns the metadata of a new file that is
+// encrypted with the given settings.
+func MetadataFromEncryptionConfig(config EncryptConfig) sops.Metadata {
+	return sops.Metadata{
+		KeyGroups:               config.KeyGroups,
+		UnencryptedSuffix:       config.UnencryptedSuffix,
+		EncryptedSuffix:         config.EncryptedSuffix,
+		UnencryptedRegex:        config.UnencryptedRegex,
+		EncryptedRegex:          config.EncryptedRegex,
+		UnencryptedCommentRegex: config.UnencryptedCommentRegex,
+		EncryptedCommentRegex:   config.EncryptedCommentRegex,
+		MACOnlyEncrypted:        config.MACOnlyEncrypted,
+		Version:                 version.Version,
+		ShamirThreshold:         config.GroupThreshold,
+	}
+}
 
 var log *logrus.Logger
 
@@ -120,7 +151,8 @@ func DecryptTree(opts DecryptTreeOpts) (dataKey []byte, err error) {
 		if err != nil {
 			return nil, NewExitError(fmt.Sprintf("Cannot decrypt MAC: %s", err), codes.MacMismatch)
 		}
-		if fileMac != computedMac {
+		fileMacStr, isStr := fileMac.(string)
+		if !isStr || subtle.ConstantTimeCompare([]byte(fileMacStr), []byte(computedMac)) != 1 {
 			// If the file has an empty MAC, display "no MAC" instead of not displaying anything
 			if fileMac == "" {
 				fileMac = "no MAC"
@@ -215,10 +247,14 @@ func DefaultStoreForPath(c *config.StoresConfig, path string) Store {
 
 // DefaultStoreForPathOrFormat returns the correct format-specific implementation
 // of the Store interface given the formatString if specified, or the path to a file.
-// This is to support the cli, where both are provided.
-func DefaultStoreForPathOrFormat(c *config.StoresConfig, path string, format string) Store {
-	formatFmt := FormatForPathOrString(path, format)
-	return StoreForFormat(formatFmt, c)
+// This is to support the cli, where both are provided. It returns an error if format is
+// neither empty nor a supported format.
+func DefaultStoreForPathOrFormat(c *config.StoresConfig, path string, format string) (Store, error) {
+	formatFmt, err := FormatOrErrorForPathOrString(path, format)
+	if err != nil {
+		return nil, err
+	}
+	return StoreForFormat(formatFmt, c), nil
 }
 
 // KMS_ENC_CTX_BUG_FIXED_VERSION represents the SOPS version in which the

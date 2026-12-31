@@ -230,6 +230,77 @@ bar: baz
     }
 
     #[test]
+    fn publish_recursive_skips_unmatched_files() {
+        let dir = TMP_DIR.path().join("publish_recursive");
+        std::fs::create_dir_all(&dir).expect("Unable to create temporary directory");
+        let matched_path = dir.join("test_encrypt_publish_vault.json");
+        std::fs::write(&matched_path, b"{\"foo\": 2}").expect("Error writing to temporary file");
+        // Walked before the matched file, so exit code 204 also shows the walk went on after it.
+        std::fs::write(dir.join("skipped.json"), b"{\"foo\": 2}")
+            .expect("Error writing to temporary file");
+        assert!(
+            Command::new(SOPS_BINARY_PATH)
+                .arg("encrypt")
+                .arg("-i")
+                .arg(&matched_path)
+                .output()
+                .expect("Error running sops")
+                .status
+                .success(),
+            "SOPS failed to encrypt a file"
+        );
+        let output = Command::new(SOPS_BINARY_PATH)
+            .arg("publish")
+            .arg("--yes")
+            .arg("--recursive")
+            .arg(&dir)
+            .output()
+            .expect("Error running sops");
+        assert_eq!(
+            output.status.code(),
+            Some(204),
+            "sops publish didn't report the skipped file"
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("skipped.json: no matching destination rule"),
+            "skipped file was not reported: {}",
+            stderr
+        );
+        assert!(
+            stderr.contains("skipped 1 of 2 files"),
+            "number of skipped files was not reported: {}",
+            stderr
+        );
+    }
+
+    #[test]
+    fn publish_recursive_reports_when_all_files_are_skipped() {
+        let dir = TMP_DIR.path().join("publish_recursive_all_skipped");
+        std::fs::create_dir_all(&dir).expect("Unable to create temporary directory");
+        std::fs::write(dir.join("skipped.json"), b"{\"foo\": 2}")
+            .expect("Error writing to temporary file");
+        let output = Command::new(SOPS_BINARY_PATH)
+            .arg("publish")
+            .arg("--yes")
+            .arg("--recursive")
+            .arg(&dir)
+            .output()
+            .expect("Error running sops");
+        assert_eq!(
+            output.status.code(),
+            Some(204),
+            "sops publish didn't report the skipped file"
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("skipped all files"),
+            "sops publish didn't report that nothing was published: {}",
+            stderr
+        );
+    }
+
+    #[test]
     #[ignore]
     fn encrypt_json_file_kms() {
         let kms_arn =
@@ -1896,6 +1967,81 @@ bar: |-
             "Comment was not encrypted; stderr: {:?}",
             stderr
         );
+    }
+
+    #[test]
+    fn exec_env_input_type() {
+        // The file extension does not tell that this is YAML
+        let file_path = prepare_temp_file("test_exec_env_input_type.txt", b"foo: bar");
+        assert!(
+            Command::new(SOPS_BINARY_PATH)
+                .arg("encrypt")
+                .arg("-i")
+                .arg("--input-type")
+                .arg("yaml")
+                .arg("--output-type")
+                .arg("yaml")
+                .arg(file_path.clone())
+                .output()
+                .expect("Error running sops")
+                .status
+                .success(),
+            "sops didn't exit successfully"
+        );
+        let output = Command::new(SOPS_BINARY_PATH)
+            .arg("exec-env")
+            .arg("--input-type")
+            .arg("yaml")
+            .arg(file_path.clone())
+            .arg("echo $foo")
+            .output()
+            .expect("Error running sops");
+        println!(
+            "stdout: {}, stderr: {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(output.status.success(), "sops didn't exit successfully");
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "bar\n");
+    }
+
+    #[test]
+    fn test_output_with_set_and_edit() {
+        let file_path = prepare_temp_file("test_output_with_set_and_edit.yaml", b"foo: bar");
+        let output_path = Path::join(TMP_DIR.path(), "output_set_and_edit.sops.yaml");
+        assert!(
+            Command::new(SOPS_BINARY_PATH)
+                .arg("encrypt")
+                .arg("-i")
+                .arg(file_path.clone())
+                .output()
+                .expect("Error running sops")
+                .status
+                .success(),
+            "SOPS failed to encrypt a file"
+        );
+        let before = std::fs::read(&file_path).expect("couldn't read input file");
+
+        for args in [&["--set", r#"["foo"] "new""#][..], &[]] {
+            let output = Command::new(SOPS_BINARY_PATH)
+                .env("SOPS_EDITOR", "true")
+                .args(args)
+                .arg("--output")
+                .arg(&output_path)
+                .arg(file_path.clone())
+                .output()
+                .expect("Error running sops");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                !output.status.success() && stderr.contains("cannot use --output"),
+                "SOPS did not reject --output with {:?}; stderr: {:?}",
+                args,
+                stderr
+            );
+            assert!(!output_path.exists(), "SOPS wrote the output file");
+            let after = std::fs::read(&file_path).expect("couldn't read input file");
+            assert_eq!(before, after, "SOPS modified the input file");
+        }
     }
 
     fn umask(umask: u32) {

@@ -10,28 +10,32 @@ import (
 func TestTokenizeFlat(t *testing.T) {
 	input := "bar"
 	expected := []token{mapToken{"bar"}}
-	tokenized := tokenize(input)
+	tokenized, err := tokenize(input)
+	assert.NoError(t, err)
 	assert.Equal(t, expected, tokenized)
 }
 
 func TestTokenizeMap(t *testing.T) {
 	input := "bar" + mapSeparator + "foo"
 	expected := []token{mapToken{"bar"}, mapToken{"foo"}}
-	tokenized := tokenize(input)
+	tokenized, err := tokenize(input)
+	assert.NoError(t, err)
 	assert.Equal(t, expected, tokenized)
 }
 
 func TestTokenizeList(t *testing.T) {
 	input := "bar" + listSeparator + "10"
 	expected := []token{mapToken{"bar"}, listToken{10}}
-	tokenized := tokenize(input)
+	tokenized, err := tokenize(input)
+	assert.NoError(t, err)
 	assert.Equal(t, expected, tokenized)
 }
 
 func TestTokenizeNested(t *testing.T) {
 	input := "bar" + listSeparator + "10" + mapSeparator + "baz"
 	expected := []token{mapToken{"bar"}, listToken{10}, mapToken{"baz"}}
-	tokenized := tokenize(input)
+	tokenized, err := tokenize(input)
+	assert.NoError(t, err)
 	assert.Equal(t, expected, tokenized)
 }
 
