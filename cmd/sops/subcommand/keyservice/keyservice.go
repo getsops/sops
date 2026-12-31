@@ -6,11 +6,12 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/getsops/sops/v3/keyservice"
-	"github.com/getsops/sops/v3/logging"
-
 	"github.com/sirupsen/logrus"
 	"google.golang.org/grpc"
+
+	"github.com/getsops/sops/v3/cache"
+	"github.com/getsops/sops/v3/keyservice"
+	"github.com/getsops/sops/v3/logging"
 )
 
 var log *logrus.Logger
@@ -46,6 +47,7 @@ func Run(opts Opts) error {
 		sig := <-c
 		log.Infof("Caught signal %s: shutting down.", sig)
 		lis.Close()
+		cache.Clear()
 		os.Exit(0)
 	}(sigc)
 	return grpcServer.Serve(lis)
