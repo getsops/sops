@@ -163,7 +163,7 @@ type hckmsKey struct {
 }
 
 type destinationRule struct {
-	PathRegex        string       `yaml:"path_regex"`
+	PathRegex        interface{}  `yaml:"path_regex"` // string or []string
 	S3Bucket         string       `yaml:"s3_bucket"`
 	S3Prefix         string       `yaml:"s3_prefix"`
 	GCSBucket        string       `yaml:"gcs_bucket"`
@@ -177,8 +177,8 @@ type destinationRule struct {
 }
 
 type creationRule struct {
-	PathRegex               string      `yaml:"path_regex"`
-	KMS                     interface{} `yaml:"kms"` // string or []string
+	PathRegex               interface{} `yaml:"path_regex"` // string or []string
+	KMS                     interface{} `yaml:"kms"`        // string or []string
 	AwsProfile              string      `yaml:"aws_profile"`
 	Age                     interface{} `yaml:"age"`     // string or []string
 	PGP                     interface{} `yaml:"pgp"`     // string or []string
@@ -258,6 +258,54 @@ func parseKeyField(field interface{}, fieldName string) ([]string, error) {
 	default:
 		return nil, fmt.Errorf("invalid %s key configuration: expected string, []string, or nil, got %T", fieldName, field)
 	}
+}
+
+// parsePathRegex parses a path_regex field, which can be a string or a list of
+// strings. A missing or empty path_regex matches every file.
+func parsePathRegex(field interface{}) ([]string, error) {
+	switch v := field.(type) {
+	case nil:
+		return []string{""}, nil
+	case string:
+		return []string{v}, nil
+	case []interface{}:
+		result := make([]string, len(v))
+		for i, item := range v {
+			str, ok := item.(string)
+			if !ok {
+				return nil, fmt.Errorf("invalid path_regex configuration: expected string in list, got %T", item)
+			}
+			result[i] = str
+		}
+		return result, nil
+	case []string:
+		return v, nil
+	default:
+		return nil, fmt.Errorf("invalid path_regex configuration: expected string, []string, or nil, got %T", field)
+	}
+}
+
+// pathRegexMatches reports whether any of the configured path_regex patterns
+// matches filePath.
+func pathRegexMatches(field interface{}, filePath string) (bool, error) {
+	patterns, err := parsePathRegex(field)
+	if err != nil {
+		return false, err
+	}
+	regexes := make([]*regexp.Regexp, 0, len(patterns))
+	for _, pattern := range patterns {
+		reg, err := regexp.Compile(pattern)
+		if err != nil {
+			return false, fmt.Errorf("can not compile regexp: %w", err)
+		}
+		regexes = append(regexes, reg)
+	}
+	for _, reg := range regexes {
+		if reg.MatchString(filePath) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func NewStoresConfig() *StoresConfig {
@@ -523,16 +571,11 @@ func parseDestinationRuleForFile(conf *configFile, filePath string, kmsEncryptio
 
 	if len(conf.DestinationRules) > 0 {
 		for _, r := range conf.DestinationRules {
-			if r.PathRegex == "" {
-				dRule = &r
-				rule = &dRule.RecreationRule
-				break
-			}
-			reg, err := regexp.Compile(r.PathRegex)
+			matches, err := pathRegexMatches(r.PathRegex, filePath)
 			if err != nil {
-				return nil, fmt.Errorf("can not compile regexp: %w", err)
+				return nil, err
 			}
-			if reg.MatchString(filePath) {
+			if matches {
 				dRule = &r
 				rule = &dRule.RecreationRule
 				break
@@ -603,15 +646,11 @@ func parseCreationRuleForFile(conf *configFile, confPath, filePath string, kmsEn
 	var rule *creationRule
 
 	for _, r := range conf.CreationRules {
-		if r.PathRegex == "" {
-			rule = &r
-			break
-		}
-		reg, err := regexp.Compile(r.PathRegex)
+		matches, err := pathRegexMatches(r.PathRegex, filePath)
 		if err != nil {
-			return nil, fmt.Errorf("can not compile regexp: %w", err)
+			return nil, err
 		}
-		if reg.MatchString(filePath) {
+		if matches {
 			rule = &r
 			break
 		}
