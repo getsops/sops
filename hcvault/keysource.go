@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/hashicorp/vault/api"
-	"github.com/getsops/sops/v3/fsio"
 	"github.com/mitchellh/go-homedir"
 	"github.com/sirupsen/logrus"
 

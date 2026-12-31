@@ -18,7 +18,6 @@ import (
 	"filippo.io/age/plugin"
 	"filippo.io/age/tag"
 	"github.com/sirupsen/logrus"
-	"github.com/getsops/sops/v3/fsio"
 	"golang.org/x/crypto/ssh"
 
 	"github.com/getsops/sops/v3/cache"

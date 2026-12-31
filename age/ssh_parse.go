@@ -15,7 +15,6 @@ import (
 
 	"filippo.io/age"
 	"filippo.io/age/agessh"
-	"github.com/getsops/sops/v3/fsio"
 	"golang.org/x/crypto/ssh"
 
 	"github.com/getsops/sops/v3/cache"
