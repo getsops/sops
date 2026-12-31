@@ -1,12 +1,18 @@
 package main
 
 import (
+	"io"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/getsops/sops/v3/cmd/sops/codes"
+	"github.com/getsops/sops/v3/cmd/sops/common"
+	"github.com/getsops/sops/v3/kms"
 	"github.com/getsops/sops/v3/stores/yaml"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/urfave/cli"
 )
 
 func TestValidateFileForEncryption(t *testing.T) {
@@ -40,4 +46,26 @@ func TestValidateFileForEncryption(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestGetEncryptConfigEncryptionContext(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), ".sops.yaml")
+	rule := "creation_rules:\n  - kms: arn:aws:kms:us-east-1:123456789012:key/a\n"
+	require.NoError(t, os.WriteFile(configPath, []byte(rule), 0600))
+
+	var encryptConfig common.EncryptConfig
+	var err error
+	app := cli.NewApp()
+	app.Writer = io.Discard
+	app.Flags = []cli.Flag{cli.StringFlag{Name: "config"}, cli.StringFlag{Name: "encryption-context"}}
+	app.Action = func(c *cli.Context) {
+		// The encrypt and edit subcommands pass no config.
+		encryptConfig, err = getEncryptConfig(c, "secret.yaml", testYAMLStore(), nil)
+	}
+	require.NoError(t, app.Run([]string{"sops", "--config", configPath, "--encryption-context", "Role:prod"}))
+	require.NoError(t, err)
+
+	key := encryptConfig.KeyGroups[0][0].(*kms.MasterKey)
+	require.Contains(t, key.EncryptionContext, "Role")
+	assert.Equal(t, "prod", *key.EncryptionContext["Role"])
 }
