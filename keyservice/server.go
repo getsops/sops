@@ -1,6 +1,7 @@
 package keyservice
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/getsops/sops/v3/age"
@@ -10,7 +11,6 @@ import (
 	"github.com/getsops/sops/v3/hcvault"
 	"github.com/getsops/sops/v3/kms"
 	"github.com/getsops/sops/v3/pgp"
-	"golang.org/x/net/context"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -258,6 +258,8 @@ func keyToString(key *Key) string {
 		return fmt.Sprintf("Hashicorp Vault key with URI %s/v1/%s/keys/%s", k.VaultKey.VaultAddress, k.VaultKey.EnginePath, k.VaultKey.KeyName)
 	case *Key_HckmsKey:
 		return fmt.Sprintf("HuaweiCloud KMS key with ID %s", k.HckmsKey.KeyId)
+	case *Key_AgeKey:
+		return fmt.Sprintf("age key with recipient %s", k.AgeKey.Recipient)
 	default:
 		return "Unknown key type"
 	}

@@ -156,7 +156,7 @@ var errEndOfObject = fmt.Errorf("End of object")
 func (store Store) treeItemFromJSONDecoder(dec *json.Decoder) (sops.TreeItem, error) {
 	var item sops.TreeItem
 	key, err := dec.Token()
-	if err != nil && err != io.EOF {
+	if err != nil {
 		return item, err
 	}
 	if k, ok := key.(string); ok {
@@ -201,7 +201,8 @@ func (store Store) treeBranchFromJSONDecoder(dec *json.Decoder) (sops.TreeBranch
 	for {
 		item, err := store.treeItemFromJSONDecoder(dec)
 		if err == io.EOF {
-			return tree, nil
+			// The input ended before the object was closed.
+			return tree, io.ErrUnexpectedEOF
 		}
 		if err == errEndOfObject {
 			return tree, nil
@@ -225,35 +226,37 @@ func (store Store) encodeValue(v interface{}) ([]byte, error) {
 }
 
 func (store Store) encodeArray(array []interface{}) ([]byte, error) {
-	out := "["
+	var out bytes.Buffer
+	out.WriteString("[")
 	empty := true
 	for _, item := range array {
 		if _, ok := item.(sops.Comment); ok {
 			continue
 		}
 		if !empty {
-			out += ","
+			out.WriteString(",")
 		}
 		v, err := store.encodeValue(item)
 		if err != nil {
 			return nil, err
 		}
-		out += string(v)
+		out.Write(v)
 		empty = false
 	}
-	out += "]"
-	return []byte(out), nil
+	out.WriteString("]")
+	return out.Bytes(), nil
 }
 
 func (store Store) encodeTree(tree sops.TreeBranch) ([]byte, error) {
-	out := "{"
+	var out bytes.Buffer
+	out.WriteString("{")
 	empty := true
 	for _, item := range tree {
 		if _, ok := item.Key.(sops.Comment); ok {
 			continue
 		}
 		if !empty {
-			out += ","
+			out.WriteString(",")
 		}
 		v, err := store.encodeValue(item.Value)
 		if err != nil {
@@ -263,10 +266,13 @@ func (store Store) encodeTree(tree sops.TreeBranch) ([]byte, error) {
 		if err != nil {
 			return nil, fmt.Errorf("Error encoding key %s: %s", k, err)
 		}
-		out += string(k) + `: ` + string(v)
+		out.Write(k)
+		out.WriteString(`: `)
+		out.Write(v)
 		empty = false
 	}
-	return []byte(out + "}"), nil
+	out.WriteString("}")
+	return out.Bytes(), nil
 }
 
 func (store Store) jsonFromTreeBranch(branch sops.TreeBranch) ([]byte, error) {
@@ -298,7 +304,15 @@ func (store Store) treeBranchFromJSON(in []byte) (sops.TreeBranch, error) {
 		}
 		return nil, fmt.Errorf("SOPS only supports JSON files with a top-level object (starting with '{'), not other JSON types. Got %#v of type %T instead", v, v)
 	}
-	return store.treeBranchFromJSONDecoder(dec)
+	branch, err := store.treeBranchFromJSONDecoder(dec)
+	if err != nil {
+		return nil, err
+	}
+	// Anything but whitespace after the top-level object would be lost, so refuse it.
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, errors.New("SOPS only supports JSON files with exactly one top-level object, but there is more data after the end of the object")
+	}
+	return branch, nil
 }
 
 func (store Store) reindentJSON(in []byte) ([]byte, error) {
@@ -357,6 +371,7 @@ func (store *Store) EmitEncryptedFile(in sops.Tree) ([]byte, error) {
 // EmitPlainFile returns the plaintext bytes of the json file corresponding to a
 // sops.TreeBranches runtime object
 func (store *Store) EmitPlainFile(in sops.TreeBranches) ([]byte, error) {
+	stores.WarnAboutDroppedDocuments("JSON", in)
 	out, err := store.jsonFromTreeBranch(in[0])
 	if err != nil {
 		return nil, fmt.Errorf("Error marshaling to json: %s", err)

@@ -3,6 +3,7 @@ package ini
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/getsops/sops/v3"
 	"github.com/stretchr/testify/assert"
@@ -86,7 +87,7 @@ func TestRepeatedKeysRoundTrip(t *testing.T) {
 		{Key: "driver", Value: "messagingv2"},
 	}, section)
 
-	encoded, err := store.iniFromTreeBranches(branches)
+	encoded, err := store.encodeTree(branches)
 	assert.NoError(t, err)
 	assert.Equal(t, input, encoded)
 	assert.Equal(t, 3, strings.Count(string(encoded), "driver ="))
@@ -109,7 +110,7 @@ func TestRepeatedKeyCommentIsAddedOnce(t *testing.T) {
 		{Key: "driver", Value: "b"},
 		{Key: sops.Comment{Value: "note mid"}, Value: nil},
 	}, section)
-	encoded, err := store.iniFromTreeBranches(branches)
+	encoded, err := store.encodeTree(branches)
 	assert.NoError(t, err)
 	assert.Equal(t, 1, strings.Count(string(encoded), "note mid"))
 }
@@ -129,7 +130,7 @@ func TestEmptyValuesRoundTrip(t *testing.T) {
 		{Key: "driver", Value: ""},
 	}, section)
 
-	encoded, err := store.iniFromTreeBranches(branches)
+	encoded, err := store.encodeTree(branches)
 	assert.NoError(t, err)
 
 	decoded, err := store.treeBranchesFromIni(encoded)
@@ -159,7 +160,7 @@ func TestEncodeSimpleIni(t *testing.T) {
 			},
 		},
 	}
-	out, err := Store{}.iniFromTreeBranches(branches)
+	out, err := Store{}.encodeTree(branches)
 	assert.Nil(t, err)
 	expected, _ := Store{}.treeBranchesFromIni(out)
 	assert.Equal(t, expected, branches)
@@ -187,7 +188,7 @@ func TestEncodeIniWithEscaping(t *testing.T) {
 			},
 		},
 	}
-	out, err := Store{}.iniFromTreeBranches(branches)
+	out, err := Store{}.encodeTree(branches)
 	assert.Nil(t, err)
 	expected, _ := Store{}.treeBranchesFromIni(out)
 	assert.Equal(t, expected, branches)
@@ -236,7 +237,7 @@ func TestEncodeIniWithDuplicateSections(t *testing.T) {
 			},
 		},
 	}
-	out, err := Store{}.iniFromTreeBranches(branches)
+	out, err := Store{}.encodeTree(branches)
 	assert.Nil(t, err)
 	expected, _ := Store{}.treeBranchesFromIni(out)
 	assert.Equal(t, expected, branches)
@@ -280,4 +281,109 @@ bar = 2
 	// Here one more comment symbol is removed. Fixing this would require breaking support for already
 	// encrypted INI file comments, therefore we have to live with it I guess... :(
 	assert.Equal(t, string(out), string(outAgain))
+}
+
+func TestEmitVariousTypes(t *testing.T) {
+	s := Store{}
+
+	for _, tc := range []struct {
+		input          interface{}
+		expectedOutput string
+	}{
+		{
+			sops.TreeBranches{
+				sops.TreeBranch{
+					sops.TreeItem{
+						Key: "foo",
+						Value: sops.TreeBranch{
+							sops.TreeItem{
+								Key:   "bar",
+								Value: "baz",
+							},
+							sops.TreeItem{
+								Key:   "int",
+								Value: 123,
+							},
+							sops.TreeItem{
+								Key:   "float",
+								Value: 12.34,
+							},
+							sops.TreeItem{
+								Key:   "bool",
+								Value: true,
+							},
+						},
+					},
+				},
+			},
+			`[foo]
+bar   = baz
+int   = 123
+float = 12.34
+bool  = true
+`,
+		},
+		{
+			sops.TreeBranch{
+				sops.TreeItem{
+					Key: "foo",
+					Value: sops.TreeBranch{
+						sops.TreeItem{
+							Key:   "bar",
+							Value: "baz",
+						},
+					},
+				},
+			},
+			"[foo]\nbar = baz\n",
+		},
+		{"baz", "baz"},
+		{123, "123"},
+		{1.0, "1.0"},
+		{1.23, "1.23"},
+		{1e99, "1E+99"},
+		{true, "true"},
+		{false, "false"},
+		{time.Date(2024, 1, 2, 3, 4, 5, 0, time.UTC), "2024-01-02T03:04:05Z"},
+	} {
+		out, err := s.EmitValue(tc.input)
+		assert.Nil(t, err)
+		assert.Equal(t, tc.expectedOutput, string(out))
+	}
+
+	for _, tc := range []struct {
+		input         interface{}
+		expectedError string
+	}{
+		{nil, "the INI store does not support nil/null values"},
+		{make([]interface{}, 0), "the INI store only supports emitting simple values, got []interface {}"},
+	} {
+		out, err := s.EmitValue(tc.input)
+		assert.Nil(t, out)
+		assert.NotNil(t, err)
+		assert.Equal(t, tc.expectedError, err.Error())
+	}
+}
+
+func TestEmitComplexValues(t *testing.T) {
+	store := &Store{}
+	for _, value := range []interface{}{
+		sops.TreeBranch{{Key: "nested", Value: "value"}},
+		[]interface{}{"a", "b"},
+	} {
+		_, err := store.EmitPlainFile(sops.TreeBranches{{{
+			Key:   "section",
+			Value: sops.TreeBranch{{Key: "key", Value: value}},
+		}}})
+		assert.ErrorContains(t, err, "cannot use complex value in INI file; offending key key")
+	}
+}
+
+func TestEmitNonStringSectionKey(t *testing.T) {
+	store := &Store{}
+	_, err := store.EmitPlainFile(sops.TreeBranches{{{
+		Key:   123,
+		Value: sops.TreeBranch{{Key: "key", Value: "value"}},
+	}}})
+	assert.ErrorContains(t, err, "cannot use non-string section names in INI files")
 }

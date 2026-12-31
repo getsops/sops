@@ -621,6 +621,29 @@ func TestUnencryptedCommentRegex(t *testing.T) {
 	}
 }
 
+func TestEncryptInvalidRegex(t *testing.T) {
+	for name, metadata := range map[string]Metadata{
+		"unencrypted_regex":         {UnencryptedRegex: "^(foo"},
+		"encrypted_regex":           {EncryptedRegex: "^(foo"},
+		"unencrypted_comment_regex": {UnencryptedCommentRegex: "^(foo"},
+		"encrypted_comment_regex":   {EncryptedCommentRegex: "^(foo"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			branches := TreeBranches{
+				TreeBranch{
+					TreeItem{
+						Key:   "foo",
+						Value: "bar",
+					},
+				},
+			}
+			tree := Tree{Branches: branches, Metadata: metadata}
+			_, err := tree.Encrypt(bytes.Repeat([]byte("f"), 32), encPrefixCipher{})
+			assert.ErrorContains(t, err, "Invalid "+name+": error parsing regexp")
+		})
+	}
+}
+
 func TestUnencryptedCommentRegexFail(t *testing.T) {
 	branches := TreeBranches{
 		TreeBranch{
@@ -1262,6 +1285,78 @@ func TestSetArrayNonLeaf(t *testing.T) {
 	}, set)
 }
 
+func TestSetChecked(t *testing.T) {
+	newBranch := func() TreeBranch {
+		return TreeBranch{
+			TreeItem{Key: "scalar", Value: "a"},
+			TreeItem{Key: "null", Value: nil},
+			TreeItem{Key: "empty", Value: []interface{}{}},
+			TreeItem{Key: "map", Value: TreeBranch{
+				TreeItem{Key: "x", Value: 1},
+				TreeItem{Key: 5, Value: "integer key"},
+			}},
+			TreeItem{Key: "list", Value: []interface{}{
+				Comment{Value: "comment"},
+				"one",
+				TreeBranch{TreeItem{Key: "k", Value: "v"}},
+			}},
+		}
+	}
+	for _, path := range [][]interface{}{
+		{"scalar"},
+		{"scalar", "new"},
+		{"scalar", 0},
+		{"null", "new"},
+		{"new"},
+		{"new", 0, "new"},
+		{"empty", 0},
+		{"map", "x"},
+		{"map", 5},
+		{"map", "new", 0},
+		{"list", 0},
+		{"list", 1, "k"},
+		{"list", 7, "new"},
+	} {
+		set, changed, err := newBranch().SetChecked(path, "value")
+		assert.NoError(t, err, "path %v", path)
+		assert.True(t, changed, "path %v", path)
+		// Set must give the same result
+		legacySet, legacyChanged := newBranch().Set(path, "value")
+		assert.Equal(t, set, legacySet, "path %v", path)
+		assert.True(t, legacyChanged, "path %v", path)
+	}
+	for _, test := range []struct {
+		path     []interface{}
+		expected string
+	}{
+		{nil, "must not be empty"},
+		{[]interface{}{0}, "expected a string key, got 0"},
+		{[]interface{}{"map", 0}, "expected a string key, got 0"},
+		{[]interface{}{"list", 1, 3}, "expected a string key, got 3"},
+		{[]interface{}{"list", "foo"}, `expected an integer index, got "foo"`},
+		{[]interface{}{"list", "foo", "bar"}, `expected an integer index, got "foo"`},
+		{[]interface{}{"empty", "foo"}, `expected an integer index, got "foo"`},
+	} {
+		branch := newBranch()
+		set, changed, err := branch.SetChecked(test.path, "value")
+		assert.ErrorContains(t, err, test.expected, "path %v", test.path)
+		assert.Nil(t, set, "path %v", test.path)
+		assert.False(t, changed, "path %v", test.path)
+		assert.Equal(t, newBranch(), branch, "path %v", test.path)
+		// Set ignores the error
+		set, changed = branch.Set(test.path, "value")
+		assert.Equal(t, newBranch(), set, "path %v", test.path)
+		assert.False(t, changed, "path %v", test.path)
+	}
+}
+
+func TestUnsetEmptyPath(t *testing.T) {
+	branch := TreeBranch{TreeItem{Key: "foo", Value: "bar"}}
+	unset, err := branch.Unset(nil)
+	assert.ErrorContains(t, err, "must not be empty")
+	assert.Nil(t, unset)
+}
+
 func TestUnsetKeyRootLeaf(t *testing.T) {
 	branch := TreeBranch{
 		TreeItem{
@@ -1627,6 +1722,35 @@ func TestEmitAsMap(t *testing.T) {
 
 	assert.NoError(t, err)
 	assert.Equal(t, expected, data)
+}
+
+func TestEmitAsMapWithLists(t *testing.T) {
+	branches := TreeBranches{TreeBranch{
+		TreeItem{Key: "users", Value: []interface{}{
+			Comment{Value: "comment"},
+			TreeBranch{
+				TreeItem{Key: Comment{Value: "comment"}, Value: nil},
+				TreeItem{Key: "name", Value: "foo"},
+				TreeItem{Key: "roles", Value: []interface{}{TreeBranch{TreeItem{Key: "id", Value: 1}}}},
+			},
+			[]interface{}{"bar", TreeBranch{TreeItem{Key: "baz", Value: true}}},
+		}},
+		TreeItem{Key: "empty", Value: []interface{}{}},
+	}}
+
+	data, err := EmitAsMap(branches)
+
+	assert.NoError(t, err)
+	assert.Equal(t, map[string]interface{}{
+		"users": []interface{}{
+			map[string]interface{}{
+				"name":  "foo",
+				"roles": []interface{}{map[string]interface{}{"id": 1}},
+			},
+			[]interface{}{"bar", map[string]interface{}{"baz": true}},
+		},
+		"empty": []interface{}{},
+	}, data)
 }
 
 func TestSortKeyGroupIndices(t *testing.T) {

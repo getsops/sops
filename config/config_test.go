@@ -720,6 +720,19 @@ func TestLoadConfigFileWithDestinationRule(t *testing.T) {
 	assert.Equal(t, "s3://foobar/test/barfoo", conf.Destination.Path("barfoo"))
 }
 
+func TestLoadConfigFileWithInvalidDestinationRuleRegex(t *testing.T) {
+	// The invalid rule must not be skipped, as the file would then be published to
+	// the destination of a later rule.
+	conf, err := parseDestinationRuleForFile(parseConfigFile([]byte(`
+destination_rules:
+  - path_regex: "prod/(.*"
+    s3_bucket: "prod"
+  - s3_bucket: "public"
+`), t), "prod/secrets.yaml", nil)
+	assert.Nil(t, conf)
+	assert.ErrorContains(t, err, "can not compile regexp")
+}
+
 func TestLoadConfigFileWithVaultDestinationRules(t *testing.T) {
 	conf, err := parseDestinationRuleForFile(parseConfigFile(sampleConfigWithVaultDestinationRules, t), "vault-v2/barfoo", nil)
 	assert.Nil(t, err)
@@ -729,6 +742,44 @@ func TestLoadConfigFileWithVaultDestinationRules(t *testing.T) {
 	assert.Nil(t, err)
 	assert.NotNil(t, conf.Destination)
 	assert.Contains(t, conf.Destination.Path("barfoo"), "/v1/kv/barfoo/barfoo")
+}
+
+func TestLoadConfigFileWithNoMatchingDestinationRule(t *testing.T) {
+	_, err := parseDestinationRuleForFile(parseConfigFile(sampleConfigWithVaultDestinationRules, t), "other/barfoo", nil)
+	assert.ErrorIs(t, err, ErrNoMatchingDestination)
+}
+
+func TestLoadConfigFileWithoutDestinationRules(t *testing.T) {
+	_, err := parseDestinationRuleForFile(parseConfigFile(sampleConfig, t), "foobar2000", nil)
+	assert.EqualError(t, err, "error loading config: no destination rules found in config")
+	assert.NotErrorIs(t, err, ErrNoMatchingDestination)
+}
+
+func TestPathRegexRelativeToConfigDir(t *testing.T) {
+	config := parseConfigFile([]byte(`
+creation_rules:
+  - path_regex: ^secrets/
+    pgp: relative
+  - pgp: fallback
+`), t)
+
+	for _, tc := range []struct {
+		confPath string
+		filePath string
+		expected string
+	}{
+		{"/conf/.sops.yaml", "/conf/secrets/a.yaml", "relative"},
+		{"/conf/.sops.yaml", "/conf/other/secrets/a.yaml", "fallback"},
+		{"/conf/.sops.yaml", "/secrets/a.yaml", "fallback"},
+		{"/.sops.yaml", "/secrets/a.yaml", "relative"},
+		{"/.sops.yaml", "/other/secrets/a.yaml", "fallback"},
+	} {
+		t.Run(tc.confPath+" "+tc.filePath, func(t *testing.T) {
+			conf, err := parseCreationRuleForFile(config, tc.confPath, tc.filePath, nil)
+			assert.NoError(t, err)
+			assert.Equal(t, tc.expected, conf.KeyGroups[0][0].ToString())
+		})
+	}
 }
 
 func TestCreationRuleNativeKeyLists(t *testing.T) {
@@ -918,4 +969,18 @@ creation_rules:
 	// The KMS key should have the encryption context applied
 	// Format: ARN|context where context is "AppName:myapp"
 	assert.Equal(t, "arn:aws:kms:us-west-2:123456789012:key/12345678-1234-1234-1234-123456789012|AppName:myapp", conf.KeyGroups[0][0].ToString())
+}
+
+func TestKMSContextWithNullValue(t *testing.T) {
+	conf := parseConfigFile([]byte(`
+creation_rules:
+  - key_groups:
+    - kms:
+      - arn: foo
+        context:
+          bar: baz
+          bam:
+`), t)
+	_, err := parseCreationRuleForFile(conf, "/conf/path", "foobar", nil)
+	assert.ErrorContains(t, err, `value for "bam" in the encryption context of KMS key "foo" must be a string, not null`)
 }

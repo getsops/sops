@@ -5,6 +5,7 @@ a stable API.
 package decrypt // import "github.com/getsops/sops/v3/decrypt"
 
 import (
+	"crypto/subtle"
 	"fmt"
 	"os"
 	"time"
@@ -68,7 +69,8 @@ func DataWithFormat(data []byte, format Format) (cleartext []byte, err error) {
 	if err != nil {
 		return nil, fmt.Errorf("Failed to decrypt original mac: %w", err)
 	}
-	if originalMac != mac {
+	originalMacStr, isStr := originalMac.(string)
+	if !isStr || subtle.ConstantTimeCompare([]byte(originalMacStr), []byte(mac)) != 1 {
 		return nil, fmt.Errorf("Failed to verify data integrity. expected mac %q, got %q", originalMac, mac)
 	}
 

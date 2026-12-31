@@ -4,6 +4,7 @@ Package config provides a way to find and load SOPS configuration files
 package config //import "github.com/getsops/sops/v3/config"
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -331,6 +332,11 @@ func extractMasterKeys(group keyGroup) (sops.KeyGroup, error) {
 		keyGroup = append(keyGroup, pgp.NewMasterKeyFromFingerprint(k))
 	}
 	for _, k := range group.KMS {
+		for name, value := range k.Context {
+			if value == nil {
+				return nil, fmt.Errorf("value for %q in the encryption context of KMS key %q must be a string, not null", name, k.Arn)
+			}
+		}
 		keyGroup = append(keyGroup, kms.NewMasterKeyWithProfile(k.Arn, k.Role, k.Context, k.AwsProfile))
 	}
 	for _, k := range group.GCPKMS {
@@ -507,6 +513,10 @@ func configFromRule(rule *creationRule, kmsEncryptionContext map[string]*string)
 	}, nil
 }
 
+// ErrNoMatchingDestination is returned when the config has destination rules
+// but none of them match the file path.
+var ErrNoMatchingDestination = errors.New("no matching destination found in config")
+
 func parseDestinationRuleForFile(conf *configFile, filePath string, kmsEncryptionContext map[string]*string) (*Config, error) {
 	var rule *creationRule
 	var dRule *destinationRule
@@ -518,18 +528,23 @@ func parseDestinationRuleForFile(conf *configFile, filePath string, kmsEncryptio
 				rule = &dRule.RecreationRule
 				break
 			}
-			if r.PathRegex != "" {
-				if match, _ := regexp.MatchString(r.PathRegex, filePath); match {
-					dRule = &r
-					rule = &dRule.RecreationRule
-					break
-				}
+			reg, err := regexp.Compile(r.PathRegex)
+			if err != nil {
+				return nil, fmt.Errorf("can not compile regexp: %w", err)
+			}
+			if reg.MatchString(filePath) {
+				dRule = &r
+				rule = &dRule.RecreationRule
+				break
 			}
 		}
 	}
 
 	if dRule == nil {
-		return nil, fmt.Errorf("error loading config: no matching destination found in config")
+		if len(conf.DestinationRules) == 0 {
+			return nil, errors.New("error loading config: no destination rules found in config")
+		}
+		return nil, fmt.Errorf("error loading config: %w", ErrNoMatchingDestination)
 	}
 
 	var dest publish.Destination
@@ -579,7 +594,11 @@ func parseCreationRuleForFile(conf *configFile, confPath, filePath string, kmsEn
 	}
 
 	// compare file path relative to path of config file
-	filePath = strings.TrimPrefix(filePath, configDir+string(filepath.Separator))
+	// (a root directory such as "/" already ends with a separator)
+	if !os.IsPathSeparator(configDir[len(configDir)-1]) {
+		configDir += string(filepath.Separator)
+	}
+	filePath = strings.TrimPrefix(filePath, configDir)
 
 	var rule *creationRule
 
