@@ -1189,6 +1189,115 @@ b: 2006-01-02T15:04:05+07:06
     }
 
     #[test]
+    fn replace_yaml_file_with_stdin() {
+        let file_path =
+            prepare_temp_file("test_replace_with_stdin.yaml", b"a: 1\nb: old\nc:\n- d\n");
+        assert!(
+            Command::new(SOPS_BINARY_PATH)
+                .arg("encrypt")
+                .arg("-i")
+                .arg(file_path.clone())
+                .output()
+                .expect("Error running sops")
+                .status
+                .success(),
+            "sops didn't exit successfully"
+        );
+        let before = std::fs::read_to_string(file_path.clone()).unwrap();
+
+        let replace = |plaintext: &[u8]| {
+            let process = Command::new(SOPS_BINARY_PATH)
+                .arg("replace")
+                .arg("--idempotent")
+                .arg("--stdin")
+                .arg(file_path.clone())
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .expect("Error running sops");
+            write_to_stdin(&process, plaintext);
+            let output = process.wait_with_output().expect("Failed to wait on sops");
+            println!(
+                "stdout: {}, stderr: {}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            output.status.success()
+        };
+
+        // Contents that are empty, invalid, or the same do not change the file
+        assert!(!replace(b""), "sops accepted empty contents");
+        assert!(!replace(b"a: ["), "sops accepted invalid contents");
+        assert!(replace(b"a: 1\nb: old\nc:\n- d\n"));
+        assert_eq!(before, std::fs::read_to_string(file_path.clone()).unwrap());
+
+        assert!(replace(b"a: 1\nb: new\nc:\n- d\n"));
+        let after = std::fs::read_to_string(file_path.clone()).unwrap();
+        let before: Value = serde_yaml::from_str(&before).unwrap();
+        let after: Value = serde_yaml::from_str(&after).unwrap();
+        assert_eq!(before["a"], after["a"]);
+        assert_ne!(before["b"], after["b"]);
+        assert_eq!(before["c"], after["c"]);
+
+        let output = Command::new(SOPS_BINARY_PATH)
+            .arg("decrypt")
+            .arg("--extract")
+            .arg("[\"b\"]")
+            .arg(file_path.clone())
+            .output()
+            .expect("Error running sops");
+        assert!(output.status.success(), "sops didn't exit successfully");
+        assert_eq!(output.stdout, b"new");
+    }
+
+    #[test]
+    fn replace_binary_file_with_file() {
+        let file_path = prepare_temp_file("test_replace_with_file.bin", b"old");
+        // The extension of the unencrypted file does not matter
+        let plaintext_path = prepare_temp_file("test_replace_with_file.json", b"new\x00\n");
+        assert!(
+            Command::new(SOPS_BINARY_PATH)
+                .arg("encrypt")
+                .arg("-i")
+                .arg(file_path.clone())
+                .output()
+                .expect("Error running sops")
+                .status
+                .success(),
+            "sops didn't exit successfully"
+        );
+
+        let replace = |arguments: &[&String]| {
+            let output = Command::new(SOPS_BINARY_PATH)
+                .arg("replace")
+                .args(arguments)
+                .output()
+                .expect("Error running sops");
+            println!(
+                "stdout: {}, stderr: {}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            output.status.success()
+        };
+        assert!(!replace(&[&file_path]), "sops accepted a missing argument");
+        assert!(
+            !replace(&[&file_path, &file_path]),
+            "sops accepted the encrypted file as the unencrypted file"
+        );
+        assert!(replace(&[&file_path, &plaintext_path]));
+
+        let output = Command::new(SOPS_BINARY_PATH)
+            .arg("decrypt")
+            .arg(file_path.clone())
+            .output()
+            .expect("Error running sops");
+        assert!(output.status.success(), "sops didn't exit successfully");
+        assert_eq!(output.stdout, b"new\x00\n");
+    }
+
+    #[test]
     fn decrypt_file_no_mac() {
         let file_path = prepare_temp_file(
             "test_decrypt_no_mac.yaml",
@@ -1568,6 +1677,42 @@ b: 2006-01-02T15:04:05+07:06
         f.read_to_string(&mut contents)
             .expect("couldn't read output file contents");
         assert_ne!(contents, "", "Output file is empty");
+    }
+
+    #[test]
+    fn key_commands_read_the_decryption_order() {
+        let file_path = prepare_temp_file("test_decryption_order.yaml", b"foo: bar\n");
+        assert!(
+            Command::new(SOPS_BINARY_PATH)
+                .arg("encrypt")
+                .arg("-i")
+                .arg(file_path.clone())
+                .output()
+                .expect("Error running sops")
+                .status
+                .success(),
+            "SOPS failed to encrypt a file"
+        );
+
+        for args in [
+            vec!["updatekeys", "--yes", &file_path],
+            vec!["groups", "add", "--file", &file_path],
+            vec!["groups", "delete", "--file", &file_path, "0"],
+        ] {
+            // A duplicate key type is an error, so this fails only if the order is read.
+            let output = Command::new(SOPS_BINARY_PATH)
+                .args(&args)
+                .env("SOPS_DECRYPTION_ORDER", "age,age")
+                .output()
+                .expect("Error running sops");
+            assert_eq!(
+                output.status.code(),
+                Some(112),
+                "sops {:?}, stderr: {}",
+                args,
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
     }
 
     #[test]
