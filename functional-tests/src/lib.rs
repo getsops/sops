@@ -1571,6 +1571,42 @@ b: 2006-01-02T15:04:05+07:06
     }
 
     #[test]
+    fn key_commands_read_the_decryption_order() {
+        let file_path = prepare_temp_file("test_decryption_order.yaml", b"foo: bar\n");
+        assert!(
+            Command::new(SOPS_BINARY_PATH)
+                .arg("encrypt")
+                .arg("-i")
+                .arg(file_path.clone())
+                .output()
+                .expect("Error running sops")
+                .status
+                .success(),
+            "SOPS failed to encrypt a file"
+        );
+
+        for args in [
+            vec!["updatekeys", "--yes", &file_path],
+            vec!["groups", "add", "--file", &file_path],
+            vec!["groups", "delete", "--file", &file_path, "0"],
+        ] {
+            // A duplicate key type is an error, so this fails only if the order is read.
+            let output = Command::new(SOPS_BINARY_PATH)
+                .args(&args)
+                .env("SOPS_DECRYPTION_ORDER", "age,age")
+                .output()
+                .expect("Error running sops");
+            assert_eq!(
+                output.status.code(),
+                Some(112),
+                "sops {:?}, stderr: {}",
+                args,
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+    }
+
+    #[test]
     fn exec_env() {
         let file_path = prepare_temp_file(
             "test_exec_env.yaml",

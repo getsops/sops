@@ -720,6 +720,11 @@ func main() {
 							Name:  "encryption-context",
 							Usage: "comma separated list of KMS encryption context key:value pairs",
 						},
+						cli.StringFlag{
+							Name:   "decryption-order",
+							Usage:  "comma separated list of decryption key types",
+							EnvVar: "SOPS_DECRYPTION_ORDER",
+						},
 						outputMode,
 					}, keyserviceFlags),
 					Action: func(c *cli.Context) error {
@@ -743,15 +748,20 @@ func main() {
 						if err != nil {
 							return toExitError(err)
 						}
+						order, err := decryptionOrder(c.String("decryption-order"))
+						if err != nil {
+							return toExitError(err)
+						}
 						return groups.Add(groups.AddOpts{
-							InputPath:      c.String("file"),
-							InPlace:        c.Bool("in-place"),
-							InputStore:     inputStore,
-							OutputStore:    outputStore,
-							Group:          group,
-							GroupThreshold: c.Int("shamir-secret-sharing-threshold"),
-							KeyServices:    keyservices(c),
-							OutputMode:     c.String("output-mode"),
+							InputPath:       c.String("file"),
+							InPlace:         c.Bool("in-place"),
+							InputStore:      inputStore,
+							OutputStore:     outputStore,
+							Group:           group,
+							GroupThreshold:  c.Int("shamir-secret-sharing-threshold"),
+							KeyServices:     keyservices(c),
+							DecryptionOrder: order,
+							OutputMode:      c.String("output-mode"),
 						})
 					},
 				},
@@ -770,6 +780,11 @@ func main() {
 						cli.IntFlag{
 							Name:  "shamir-secret-sharing-threshold",
 							Usage: "the number of master keys required to retrieve the data key with shamir",
+						},
+						cli.StringFlag{
+							Name:   "decryption-order",
+							Usage:  "comma separated list of decryption key types",
+							EnvVar: "SOPS_DECRYPTION_ORDER",
 						},
 						outputMode,
 					}, keyserviceFlags),
@@ -797,15 +812,20 @@ func main() {
 						if err != nil {
 							return toExitError(err)
 						}
+						order, err := decryptionOrder(c.String("decryption-order"))
+						if err != nil {
+							return toExitError(err)
+						}
 						return groups.Delete(groups.DeleteOpts{
-							InputPath:      c.String("file"),
-							InPlace:        c.Bool("in-place"),
-							InputStore:     inputStore,
-							OutputStore:    outputStore,
-							Group:          uint(group),
-							GroupThreshold: c.Int("shamir-secret-sharing-threshold"),
-							KeyServices:    keyservices(c),
-							OutputMode:     c.String("output-mode"),
+							InputPath:       c.String("file"),
+							InPlace:         c.Bool("in-place"),
+							InputStore:      inputStore,
+							OutputStore:     outputStore,
+							Group:           uint(group),
+							GroupThreshold:  c.Int("shamir-secret-sharing-threshold"),
+							KeyServices:     keyservices(c),
+							DecryptionOrder: order,
+							OutputMode:      c.String("output-mode"),
 						})
 					},
 				},
@@ -827,6 +847,11 @@ func main() {
 				cli.BoolFlag{
 					Name:  "use-config-shamir-threshold",
 					Usage: "use shamir_threshold from the configuration file if --shamir-secret-sharing-threshold is not set",
+				},
+				cli.StringFlag{
+					Name:   "decryption-order",
+					Usage:  "comma separated list of decryption key types",
+					EnvVar: "SOPS_DECRYPTION_ORDER",
 				},
 				cli.StringFlag{
 					Name:  "input-type",
@@ -852,12 +877,17 @@ func main() {
 				if c.NArg() < 1 {
 					return common.NewExitError("Error: no file specified", codes.NoFileSpecified)
 				}
+				order, err := decryptionOrder(c.String("decryption-order"))
+				if err != nil {
+					return toExitError(err)
+				}
 				failedCounter := 0
 				for _, path := range c.Args() {
 					err := updatekeys.UpdateKeys(updatekeys.Opts{
 						InputPath:                path,
 						ShamirThreshold:          c.Int("shamir-secret-sharing-threshold"),
 						KeyServices:              keyservices(c),
+						DecryptionOrder:          order,
 						Interactive:              !c.Bool("yes"),
 						EnsureConfigOrder:        c.Bool("ensure-config-order"),
 						UseConfigShamirThreshold: c.Bool("use-config-shamir-threshold"),
