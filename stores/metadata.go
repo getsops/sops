@@ -221,6 +221,10 @@ func goToSops(value interface{}) (interface{}, error) {
 		for idx, key := range keys {
 			keyName, ok := key.Interface().(string)
 			if !ok {
+				// This function is only used on the output of mapstructure decoding a metadata
+				// object, so only string keys can ever appear. If this error ever happens, likely
+				// the code was used for something else or the metadata structure was changed
+				// to violate this assumption.
 				return nil, fmt.Errorf("cannot serialize map with non-string key %q", key.Interface())
 			}
 			sortedKeys[idx] = mapKey{
