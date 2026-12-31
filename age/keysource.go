@@ -579,6 +579,9 @@ func parseIdentities(r io.Reader, allowMultipleKeysPerLine bool) (ParsedIdentiti
 		}
 	}
 
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
 	return identities, nil
 }
 
