@@ -308,7 +308,16 @@ func (store *Store) appendSequence(in []interface{}, sequence *yaml.Node) error 
 		if beginning {
 			store.addCommentsHead(sequence, headComments)
 		} else {
-			store.addCommentsFoot(sequence.Content[len(sequence.Content)-1], headComments)
+			// The YAML library misplaces comments after a nested list or map, so add them to the last item in there.
+			last := sequence.Content[len(sequence.Content)-1]
+			for len(last.Content) > 0 {
+				if last.Kind == yaml.MappingNode {
+					last = last.Content[len(last.Content)-2]
+				} else {
+					last = last.Content[len(last.Content)-1]
+				}
+			}
+			store.addCommentsFoot(last, headComments)
 		}
 	}
 	return nil
@@ -352,6 +361,20 @@ func (store *Store) appendTreeBranch(branch sops.TreeBranch, mapping *yaml.Node)
 		}
 	}
 	return nil
+}
+
+// separateFootComments adds an empty line to comments after a nested list or map. Without it, the YAML library reads
+// the comment as a part of that list or map, and it cannot be decrypted since its path is different.
+func separateFootComments(node *yaml.Node) {
+	for _, child := range node.Content {
+		separateFootComments(child)
+	}
+	if node.Kind == yaml.MappingNode && len(node.Content) > 0 {
+		key, value := node.Content[len(node.Content)-2], node.Content[len(node.Content)-1]
+		if len(key.FootComment) > 0 && len(value.Content) > 0 {
+			key.FootComment += "\n\n"
+		}
+	}
 }
 
 // LoadEncryptedFile loads the contents of an encrypted yaml file onto a
@@ -422,12 +445,16 @@ func (store *Store) EmitEncryptedFile(in sops.Tree) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("Error marshaling metadata: %s", err)
 	}
-	return store.EmitPlainFile(branches)
+	return store.emitFile(branches, true)
 }
 
 // EmitPlainFile returns the plaintext bytes of the yaml file corresponding to a
 // sops.TreeBranches runtime object
 func (store *Store) EmitPlainFile(branches sops.TreeBranches) ([]byte, error) {
+	return store.emitFile(branches, false)
+}
+
+func (store *Store) emitFile(branches sops.TreeBranches, encrypted bool) ([]byte, error) {
 	var b bytes.Buffer
 	e := yaml.NewEncoder(io.Writer(&b))
 	indent, err := store.getIndentation()
@@ -445,6 +472,9 @@ func (store *Store) EmitPlainFile(branches sops.TreeBranches) ([]byte, error) {
 		// Marshal branch to global mapping node
 		if err := store.appendTreeBranch(branch, &mapping); err != nil {
 			return nil, fmt.Errorf("Error encoding to YAML: %s", err)
+		}
+		if encrypted {
+			separateFootComments(&mapping)
 		}
 		doc.Content = append(doc.Content, &mapping)
 		// Encode YAML
