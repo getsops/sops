@@ -48,6 +48,12 @@ func init() {
 	log = logging.NewLogger("VAULT_TRANSIT")
 }
 
+const (
+	// SopsVaultTokenFileEnv can be set as an environment variable pointing to a
+	// vault token file.
+	SopsVaultTokenFileEnv = "SOPS_VAULT_TOKEN_FILE"
+)
+
 var (
 	// log is the global logger for any Vault Transit MasterKey.
 	log *logrus.Logger
@@ -56,9 +62,6 @@ var (
 	// defaultTokenFile is the name of the file in the user's home directory
 	// where a Vault token is expected to be stored.
 	defaultTokenFile = ".vault-token"
-	// SopsVaultTokenFileEnv can be set as an environment variable pointing to a
-	// vault token file.
-	SopsVaultTokenFileEnv = "SOPS_VAULT_TOKEN_FILE"
 )
 
 // Token used for authenticating towards a Vault server.
@@ -420,9 +423,11 @@ func vaultClient(address, token string, hc *http.Client) (*api.Client, error) {
 	return client, nil
 }
 
-// userVaultToken returns the token from `$HOME/.vault-token` if the file
-// exists. It returns an error if the file exists but cannot be read from.
-// If the file does not exist, it returns an empty string.
+// userVaultToken returns the token from the file specified by
+// SopsVaultTokenFileEnv if set, or from `$HOME/.vault-token` otherwise.
+// It returns an error if SopsVaultTokenFileEnv is set and the file does not
+// exist, or if the file cannot be read. If SopsVaultTokenFileEnv is unset and
+// `$HOME/.vault-token` does not exist, it returns an empty string.
 func userVaultToken() (string, error) {
 	var tokenPath string
 	isEnvTokenSet := false

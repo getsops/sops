@@ -451,6 +451,7 @@ func Test_userVaultToken(t *testing.T) {
 		homedir.Reset()
 		t.Cleanup(func() { homedir.Reset() })
 		t.Setenv("HOME", tmpDir)
+		t.Setenv(SopsVaultTokenFileEnv, "")
 
 		got, err := userVaultToken()
 		assert.NoError(t, err)
@@ -465,6 +466,7 @@ func Test_userVaultToken(t *testing.T) {
 		homedir.Reset()
 		t.Cleanup(func() { homedir.Reset() })
 		t.Setenv("HOME", tmpDir)
+		t.Setenv(SopsVaultTokenFileEnv, "")
 
 		got, err := userVaultToken()
 		assert.NoError(t, err)
@@ -482,6 +484,7 @@ func Test_userVaultToken(t *testing.T) {
 		homedir.Reset()
 		t.Cleanup(func() { homedir.Reset() })
 		t.Setenv("HOME", tmpDir)
+		t.Setenv(SopsVaultTokenFileEnv, "")
 
 		got, err := userVaultToken()
 		assert.NoError(t, err)
