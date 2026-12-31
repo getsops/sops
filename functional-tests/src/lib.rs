@@ -1780,6 +1780,41 @@ echo -E "${bar}"
     }
 
     #[test]
+    fn exec_env_multiple_documents() {
+        let file_path = prepare_temp_file(
+            "test_exec_env_multiple_documents.yaml",
+            b"foo: bar\n---\nbar: baz\n",
+        );
+        assert!(
+            Command::new(SOPS_BINARY_PATH)
+                .arg("encrypt")
+                .arg("-i")
+                .arg(file_path.clone())
+                .output()
+                .expect("Error running sops")
+                .status
+                .success(),
+            "sops didn't exit successfully"
+        );
+        let output = Command::new(SOPS_BINARY_PATH)
+            .arg("exec-env")
+            .arg("--pristine")
+            .arg(file_path.clone())
+            .arg("echo \"foo=$foo bar=$bar\"")
+            .output()
+            .expect("Error running sops");
+        println!(
+            "stdout: {}, stderr: {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(output.status.success(), "sops didn't exit successfully");
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "foo=bar bar=\n");
+        assert!(String::from_utf8_lossy(&output.stderr)
+            .contains("exec-env only uses the first of the 2 documents."));
+    }
+
+    #[test]
     fn exec_file() {
         let file_path = prepare_temp_file(
             "test_exec_file.yaml",

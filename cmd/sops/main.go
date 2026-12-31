@@ -351,6 +351,10 @@ func main() {
 					return toExitError(err)
 				}
 
+				if len(tree.Branches) > 1 {
+					log.Warnf("exec-env only uses the first of the %d documents.", len(tree.Branches))
+				}
+
 				var env []string
 				for _, item := range tree.Branches[0] {
 					if stores.IsComplexValue(item.Value) {
