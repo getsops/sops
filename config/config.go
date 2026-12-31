@@ -594,7 +594,11 @@ func parseCreationRuleForFile(conf *configFile, confPath, filePath string, kmsEn
 	}
 
 	// compare file path relative to path of config file
-	filePath = strings.TrimPrefix(filePath, configDir+string(filepath.Separator))
+	// (a root directory such as "/" already ends with a separator)
+	if !os.IsPathSeparator(configDir[len(configDir)-1]) {
+		configDir += string(filepath.Separator)
+	}
+	filePath = strings.TrimPrefix(filePath, configDir)
 
 	var rule *creationRule
 
