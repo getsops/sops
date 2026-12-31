@@ -33,3 +33,13 @@ func TestGetDestinationPath(t *testing.T) {
 		assert.Equal(t, test.expected, destinationPath)
 	}
 }
+
+func TestGetDestinationPathRecursiveFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "secret.yaml")
+	opts := Opts{InputPath: path, RootPath: path, Recursive: true}
+
+	destinationPath, err := getDestinationPath(opts, path, false)
+
+	assert.NoError(t, err)
+	assert.Equal(t, "secret.yaml", destinationPath)
+}

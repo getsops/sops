@@ -11,7 +11,6 @@ import (
 	"os"
 	osExec "os/exec"
 	"path/filepath"
-	"reflect"
 	"strconv"
 	"strings"
 
@@ -86,7 +85,7 @@ func warnMoreThanOnePositionalArgument(c *cli.Context) {
 func warnGlobalFlagsShadowedBySubcommand(c *cli.Context) {
 	for _, flag := range c.Command.Flags {
 		name := strings.TrimSpace(strings.SplitN(flag.GetName(), ",", 2)[0])
-		if name == "verbose" {
+		if name == "verbose" || name == "mac-only-encrypted" {
 			continue
 		}
 		if c.GlobalIsSet(name) && !c.IsSet(name) {
@@ -131,6 +130,36 @@ func main() {
 		cli.BoolTFlag{
 			Name:  "accept-unencrypted-comments",
 			Usage: "Whether to accept unencrypted comments in SOPS encrypted files. Unencrypted comments should only be present if the file was edited after encryption, or when encrypted was performed by a legacy SOPS (2.x or 1.x) version. (defeault: true. set to false to disable)",
+		},
+	}
+	encryptionFlags := []cli.Flag{
+		cli.StringFlag{
+			Name:  "unencrypted-suffix",
+			Usage: "override the unencrypted key suffix.",
+		},
+		cli.StringFlag{
+			Name:  "encrypted-suffix",
+			Usage: "override the encrypted key suffix. When empty, all keys will be encrypted, unless otherwise marked with unencrypted-suffix.",
+		},
+		cli.StringFlag{
+			Name:  "unencrypted-regex",
+			Usage: "set the unencrypted key regex. When specified, only keys matching the regex will be left unencrypted.",
+		},
+		cli.StringFlag{
+			Name:  "encrypted-regex",
+			Usage: "set the encrypted key regex. When specified, only keys matching the regex will be encrypted.",
+		},
+		cli.StringFlag{
+			Name:  "unencrypted-comment-regex",
+			Usage: "set the unencrypted comment suffix. When specified, only keys that have comment matching the regex will be left unencrypted.",
+		},
+		cli.StringFlag{
+			Name:  "encrypted-comment-regex",
+			Usage: "set the encrypted comment suffix. When specified, only keys that have comment matching the regex will be encrypted.",
+		},
+		cli.BoolFlag{
+			Name:  "mac-only-encrypted",
+			Usage: "compute MAC only over values which end up encrypted",
 		},
 	}
 	outputMode := cli.StringFlag{
@@ -1047,30 +1076,6 @@ func main() {
 					Usage: "currently json, yaml, dotenv, ini and binary are supported. If not set, sops will use the input file's extension to determine the output format",
 				},
 				cli.StringFlag{
-					Name:  "unencrypted-suffix",
-					Usage: "override the unencrypted key suffix.",
-				},
-				cli.StringFlag{
-					Name:  "encrypted-suffix",
-					Usage: "override the encrypted key suffix. When empty, all keys will be encrypted, unless otherwise marked with unencrypted-suffix.",
-				},
-				cli.StringFlag{
-					Name:  "unencrypted-regex",
-					Usage: "set the unencrypted key regex. When specified, only keys matching the regex will be left unencrypted.",
-				},
-				cli.StringFlag{
-					Name:  "encrypted-regex",
-					Usage: "set the encrypted key regex. When specified, only keys matching the regex will be encrypted.",
-				},
-				cli.StringFlag{
-					Name:  "unencrypted-comment-regex",
-					Usage: "set the unencrypted comment suffix. When specified, only keys that have comment matching the regex will be left unencrypted.",
-				},
-				cli.StringFlag{
-					Name:  "encrypted-comment-regex",
-					Usage: "set the encrypted comment suffix. When specified, only keys that have comment matching the regex will be encrypted.",
-				},
-				cli.StringFlag{
 					Name:  "encryption-context",
 					Usage: "comma separated list of KMS encryption context key:value pairs",
 				},
@@ -1082,7 +1087,7 @@ func main() {
 					Name:  "filename-override",
 					Usage: "Use this filename instead of the provided argument for loading configuration, and for determining input type and output type. Required when reading from stdin.",
 				},
-			}, keyserviceFlags, outputFileFlags),
+			}, keyserviceFlags, encryptionFlags, outputFileFlags),
 			Action: func(c *cli.Context) error {
 				warnGlobalFlagsShadowedBySubcommand(c)
 				if c.GlobalBool("verbose") {
@@ -1387,22 +1392,6 @@ func main() {
 					Usage: "currently json, yaml, dotenv, ini and binary are supported. If not set, sops will use the input file's extension to determine the output format",
 				},
 				cli.StringFlag{
-					Name:  "unencrypted-suffix",
-					Usage: "override the unencrypted key suffix.",
-				},
-				cli.StringFlag{
-					Name:  "encrypted-suffix",
-					Usage: "override the encrypted key suffix. When empty, all keys will be encrypted, unless otherwise marked with unencrypted-suffix.",
-				},
-				cli.StringFlag{
-					Name:  "unencrypted-regex",
-					Usage: "set the unencrypted key regex. When specified, only keys matching the regex will be left unencrypted.",
-				},
-				cli.StringFlag{
-					Name:  "encrypted-regex",
-					Usage: "set the encrypted key regex. When specified, only keys matching the regex will be encrypted.",
-				},
-				cli.StringFlag{
 					Name:  "encryption-context",
 					Usage: "comma separated list of KMS encryption context key:value pairs",
 				},
@@ -1424,7 +1413,7 @@ func main() {
 					EnvVar: "SOPS_DECRYPTION_ORDER",
 				},
 				outputMode,
-			}, keyserviceFlags, acceptUnencryptedCommentsFlags),
+			}, keyserviceFlags, encryptionFlags, acceptUnencryptedCommentsFlags),
 			Action: func(c *cli.Context) error {
 				warnGlobalFlagsShadowedBySubcommand(c)
 				if c.GlobalBool("verbose") {
@@ -1460,6 +1449,7 @@ func main() {
 				var output []byte
 				_, statErr := os.Stat(fileName)
 				fileExists := statErr == nil
+				var loadedFileState *common.FileState
 				opts := editOpts{
 					OutputStore:               outputStore,
 					InputStore:                inputStore,
@@ -1470,6 +1460,7 @@ func main() {
 					IgnoreMAC:                 c.Bool("ignore-mac"),
 					ShowMasterKeys:            c.Bool("show-master-keys"),
 					AcceptUnencryptedComments: c.Bool("accept-unencrypted-comments"),
+					loadedFileState:           &loadedFileState,
 				}
 				if fileExists {
 					output, err = edit(opts)
@@ -1493,6 +1484,11 @@ func main() {
 
 				// We open the file *after* the operations on the tree have been
 				// executed to avoid truncating it when there's errors
+				if fileExists {
+					if err = rejectChangedFile(loadedFileState, output); err != nil {
+						return toExitError(err)
+					}
+				}
 				err = common.WriteFileInplace(fileName, output, c.String("output-mode"))
 				if err != nil {
 					return toExitError(err)
@@ -1979,34 +1975,6 @@ func main() {
 			Name:  "ignore-mac",
 			Usage: "ignore Message Authentication Code during decryption",
 		},
-		cli.BoolFlag{
-			Name:  "mac-only-encrypted",
-			Usage: "compute MAC only over values which end up encrypted",
-		},
-		cli.StringFlag{
-			Name:  "unencrypted-suffix",
-			Usage: "override the unencrypted key suffix.",
-		},
-		cli.StringFlag{
-			Name:  "encrypted-suffix",
-			Usage: "override the encrypted key suffix. When empty, all keys will be encrypted, unless otherwise marked with unencrypted-suffix.",
-		},
-		cli.StringFlag{
-			Name:  "unencrypted-regex",
-			Usage: "set the unencrypted key regex. When specified, only keys matching the regex will be left unencrypted.",
-		},
-		cli.StringFlag{
-			Name:  "encrypted-regex",
-			Usage: "set the encrypted key regex. When specified, only keys matching the regex will be encrypted.",
-		},
-		cli.StringFlag{
-			Name:  "unencrypted-comment-regex",
-			Usage: "set the unencrypted comment suffix. When specified, only keys that have comment matching the regex will be left unencrypted.",
-		},
-		cli.StringFlag{
-			Name:  "encrypted-comment-regex",
-			Usage: "set the encrypted comment suffix. When specified, only keys that have comment matching the regex will be encrypted.",
-		},
 		cli.StringFlag{
 			Name:   "config",
 			Usage:  "path to sops' config file. If set, sops will not search for the config file recursively.",
@@ -2045,7 +2013,7 @@ func main() {
 			Usage:  "comma separated list of decryption key types",
 			EnvVar: "SOPS_DECRYPTION_ORDER",
 		},
-	}, keyserviceFlags, acceptUnencryptedCommentsFlags, outputFileFlags)
+	}, keyserviceFlags, encryptionFlags, acceptUnencryptedCommentsFlags, outputFileFlags)
 
 	app.Action = func(c *cli.Context) error {
 		isDecryptMode := c.Bool("decrypt")
@@ -2218,9 +2186,11 @@ func main() {
 			})
 		}
 
+		var loadedFileState *common.FileState
+		fileExists := false
 		if isEditMode {
 			_, statErr := os.Stat(fileName)
-			fileExists := statErr == nil
+			fileExists = statErr == nil
 			opts := editOpts{
 				OutputStore:               outputStore,
 				InputStore:                inputStore,
@@ -2231,6 +2201,7 @@ func main() {
 				IgnoreMAC:                 c.Bool("ignore-mac"),
 				ShowMasterKeys:            c.Bool("show-master-keys"),
 				AcceptUnencryptedComments: c.Bool("accept-unencrypted-comments"),
+				loadedFileState:           &loadedFileState,
 			}
 			if fileExists {
 				output, err = edit(opts)
@@ -2258,6 +2229,11 @@ func main() {
 
 		// We open the file *after* the operations on the tree have been
 		// executed to avoid truncating it when there's errors
+		if isEditMode && fileExists {
+			if err = rejectChangedFile(loadedFileState, output); err != nil {
+				return toExitError(err)
+			}
+		}
 		if c.Bool("in-place") || isEditMode || isSetMode {
 			err = common.WriteFileInplace(fileName, output, c.String("output-mode"))
 			if err != nil {
@@ -2283,7 +2259,7 @@ func getEncryptConfig(c *cli.Context, fileName string, inputStore common.Store, 
 	unencryptedRegex := c.String("unencrypted-regex")
 	encryptedCommentRegex := c.String("encrypted-comment-regex")
 	unencryptedCommentRegex := c.String("unencrypted-comment-regex")
-	macOnlyEncrypted := c.GlobalBool("mac-only-encrypted")
+	macOnlyEncrypted := c.GlobalBool("mac-only-encrypted") || c.Bool("mac-only-encrypted")
 	var err error
 	if optionalConfig == nil {
 		optionalConfig, err = loadConfig(c, fileName, nil)
@@ -2775,37 +2751,15 @@ func shamirThreshold(c *cli.Context, file string, optionalConfig *config.Config)
 }
 
 func jsonValueToTreeInsertableValue(jsonValue string) (interface{}, error) {
-	var valueToInsert interface{}
-	err := encodingjson.Unmarshal([]byte(jsonValue), &valueToInsert)
-	if err != nil {
+	if !encodingjson.Valid([]byte(jsonValue)) {
 		return nil, common.NewExitError("Value for --set is not valid JSON", codes.ErrorInvalidSetFormat)
 	}
-	// Check if decoding it as json we find a single value
-	// and not a map or slice, in which case we can't marshal
-	// it to a sops.TreeBranch
-	kind := reflect.ValueOf(valueToInsert).Kind()
-	if kind == reflect.Map || kind == reflect.Slice {
-		var err error
-		valueToInsert, err = (&json.Store{}).LoadPlainFile([]byte(jsonValue))
-		if err != nil {
-			return nil, common.NewExitError("Invalid --set value format", codes.ErrorInvalidSetFormat)
-		}
-	} else if kind == reflect.Float64 {
-		// encoding/json decodes every number as float64. Let the JSON store decode it, which keeps integers.
-		branches, err := (&json.Store{}).LoadPlainFile([]byte(`{"value":` + jsonValue + `}`))
-		if err != nil {
-			return nil, common.NewExitError("Invalid --set value format", codes.ErrorInvalidSetFormat)
-		}
-		return branches[0][0].Value, nil
+	// The JSON store only loads objects, so wrap the value in one.
+	branches, err := (&json.Store{}).LoadPlainFile([]byte(`{"value":` + jsonValue + `}`))
+	if err != nil || len(branches) != 1 || len(branches[0]) != 1 {
+		return nil, common.NewExitError("Invalid --set value format", codes.ErrorInvalidSetFormat)
 	}
-	// Fix for #461
-	// Attempt conversion to TreeBranches to handle yaml multidoc. If conversion fails it's
-	// most likely a string value, so just return it as-is.
-	values, ok := valueToInsert.(sops.TreeBranches)
-	if !ok {
-		return valueToInsert, nil
-	}
-	return values[0], nil
+	return branches[0][0].Value, nil
 }
 
 func extractSetArguments(set string) (path []interface{}, valueToInsert interface{}, err error) {
