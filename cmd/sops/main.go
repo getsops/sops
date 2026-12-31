@@ -11,7 +11,6 @@ import (
 	"os"
 	osExec "os/exec"
 	"path/filepath"
-	"reflect"
 	"strconv"
 	"strings"
 
@@ -2643,37 +2642,15 @@ func shamirThreshold(c *cli.Context, file string, optionalConfig *config.Config)
 }
 
 func jsonValueToTreeInsertableValue(jsonValue string) (interface{}, error) {
-	var valueToInsert interface{}
-	err := encodingjson.Unmarshal([]byte(jsonValue), &valueToInsert)
-	if err != nil {
+	if !encodingjson.Valid([]byte(jsonValue)) {
 		return nil, common.NewExitError("Value for --set is not valid JSON", codes.ErrorInvalidSetFormat)
 	}
-	// Check if decoding it as json we find a single value
-	// and not a map or slice, in which case we can't marshal
-	// it to a sops.TreeBranch
-	kind := reflect.ValueOf(valueToInsert).Kind()
-	if kind == reflect.Map || kind == reflect.Slice {
-		var err error
-		valueToInsert, err = (&json.Store{}).LoadPlainFile([]byte(jsonValue))
-		if err != nil {
-			return nil, common.NewExitError("Invalid --set value format", codes.ErrorInvalidSetFormat)
-		}
-	} else if kind == reflect.Float64 {
-		// encoding/json decodes every number as float64. Let the JSON store decode it, which keeps integers.
-		branches, err := (&json.Store{}).LoadPlainFile([]byte(`{"value":` + jsonValue + `}`))
-		if err != nil {
-			return nil, common.NewExitError("Invalid --set value format", codes.ErrorInvalidSetFormat)
-		}
-		return branches[0][0].Value, nil
+	// The JSON store only loads objects, so wrap the value in one.
+	branches, err := (&json.Store{}).LoadPlainFile([]byte(`{"value":` + jsonValue + `}`))
+	if err != nil || len(branches) != 1 || len(branches[0]) != 1 {
+		return nil, common.NewExitError("Invalid --set value format", codes.ErrorInvalidSetFormat)
 	}
-	// Fix for #461
-	// Attempt conversion to TreeBranches to handle yaml multidoc. If conversion fails it's
-	// most likely a string value, so just return it as-is.
-	values, ok := valueToInsert.(sops.TreeBranches)
-	if !ok {
-		return valueToInsert, nil
-	}
-	return values[0], nil
+	return branches[0][0].Value, nil
 }
 
 func extractSetArguments(set string) (path []interface{}, valueToInsert interface{}, err error) {
