@@ -262,7 +262,11 @@ func (store Store) encodeTree(tree sops.TreeBranch) ([]byte, error) {
 		if err != nil {
 			return nil, fmt.Errorf("Error encoding value %s: %s", v, err)
 		}
-		k, err := json.Marshal(item.Key.(string))
+		keyName, ok := item.Key.(string)
+		if !ok {
+			return nil, fmt.Errorf("cannot use non-string keys in JSON files; offending key %q", item.Key)
+		}
+		k, err := json.Marshal(keyName)
 		if err != nil {
 			return nil, fmt.Errorf("Error encoding key %s: %s", k, err)
 		}
