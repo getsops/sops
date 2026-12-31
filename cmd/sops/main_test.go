@@ -46,8 +46,8 @@ func TestJSONValueToTreeInsertableValue(t *testing.T) {
 		{`null`, nil},
 		{`{"a": 123456789012}`, sops.TreeBranch{sops.TreeItem{Key: "a", Value: 123456789012}}},
 		{`{}`, sops.TreeBranch(nil)},
-		{`["a", 1, {"b": ["c"]}]`, []interface{}{
-			"a", 1, sops.TreeBranch{sops.TreeItem{Key: "b", Value: []interface{}{"c"}}},
+		{`["a", 123456789012, {"b": ["c"]}]`, []interface{}{
+			"a", 123456789012, sops.TreeBranch{sops.TreeItem{Key: "b", Value: []interface{}{"c"}}},
 		}},
 		{`[]`, []interface{}(nil)},
 	} {

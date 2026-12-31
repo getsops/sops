@@ -2670,7 +2670,7 @@ func jsonValueToTreeInsertableValue(jsonValue string) (interface{}, error) {
 	}
 	// The JSON store only loads objects, so wrap the value in one.
 	branches, err := (&json.Store{}).LoadPlainFile([]byte(`{"value":` + jsonValue + `}`))
-	if err != nil {
+	if err != nil || len(branches) != 1 || len(branches[0]) != 1 {
 		return nil, common.NewExitError("Invalid --set value format", codes.ErrorInvalidSetFormat)
 	}
 	return branches[0][0].Value, nil
