@@ -771,7 +771,7 @@ func main() {
 							InputStore:      inputStore,
 							OutputStore:     outputStore,
 							Group:           group,
-							GroupThreshold:  c.Int("shamir-secret-sharing-threshold"),
+							ShamirThreshold: c.Int("shamir-secret-sharing-threshold"),
 							KeyServices:     keyservices(c),
 							DecryptionOrder: order,
 							OutputMode:      c.String("output-mode"),
@@ -835,7 +835,7 @@ func main() {
 							InputStore:      inputStore,
 							OutputStore:     outputStore,
 							Group:           uint(group),
-							GroupThreshold:  c.Int("shamir-secret-sharing-threshold"),
+							ShamirThreshold: c.Int("shamir-secret-sharing-threshold"),
 							KeyServices:     keyservices(c),
 							DecryptionOrder: order,
 							OutputMode:      c.String("output-mode"),
@@ -2421,7 +2421,7 @@ func getEncryptConfig(c *cli.Context, fileName string, inputStore common.Store, 
 		EncryptedCommentRegex:   encryptedCommentRegex,
 		MACOnlyEncrypted:        macOnlyEncrypted,
 		KeyGroups:               groups,
-		GroupThreshold:          threshold,
+		ShamirThreshold:         threshold,
 	}, nil
 }
 
