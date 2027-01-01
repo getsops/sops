@@ -303,6 +303,10 @@ func getSegmentRE() *regexp.Regexp {
 	return regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 }
 
+func isValidSegment(segment string, segmentRE *regexp.Regexp) bool {
+	return segment != "." && segment != ".." && segmentRE.Match([]byte(segment))
+}
+
 // validate checks whether VaultAddress, EnginePath, and KeyName can be used.
 func (key *MasterKey) validate() error {
 	// Check allowlist
@@ -317,14 +321,14 @@ func (key *MasterKey) validate() error {
 	segmentRE := getSegmentRE()
 
 	// Check KeyName
-	if !segmentRE.Match([]byte(key.KeyName)) {
+	if !isValidSegment(key.KeyName, segmentRE) {
 		return fmt.Errorf("Invalid Vault key name: %q", key.KeyName)
 	}
 
 	// Check EnginePath
 	parts := strings.Split(key.EnginePath, "/")
 	for _, part := range parts {
-		if !segmentRE.Match([]byte(part)) {
+		if !isValidSegment(part, segmentRE) {
 			return fmt.Errorf("Invalid Vault engine path: %q", key.EnginePath)
 		}
 	}
@@ -459,7 +463,7 @@ func engineAndKeyFromPath(fullPath string) (enginePath, keyName string, err erro
 
 	segmentRE := getSegmentRE()
 	for _, dir := range dirs {
-		if !segmentRE.Match([]byte(dir)) {
+		if !isValidSegment(dir, segmentRE) {
 			err = fmt.Errorf("Invalid Vault path: %q", fullPath)
 			return
 		}

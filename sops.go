@@ -41,6 +41,7 @@ import (
 	"crypto/rand"
 	"crypto/sha512"
 	"fmt"
+	"math"
 	"reflect"
 	"regexp"
 	"slices"
@@ -159,6 +160,20 @@ func equals(oneBranch interface{}, otherBranch interface{}) bool {
 			return false
 		}
 		return oneBranch.Value == otherBranch.Value
+	case float64:
+		otherBranch, ok := otherBranch.(float64)
+		if !ok {
+			return false
+		}
+		// This makes sure that NaN == NaN and that +0.0 != -0.0.
+		return math.Float64bits(oneBranch) == math.Float64bits(otherBranch)
+	case time.Time:
+		otherBranch, ok := otherBranch.(time.Time)
+		if !ok {
+			return false
+		}
+		// Using == does not correctly compare times with non-hour zone offsets
+		return oneBranch.Equal(otherBranch)
 	default:
 		// Unexpected type
 		return oneBranch == otherBranch
@@ -905,7 +920,7 @@ func (m *Metadata) UpdateMasterKeysWithKeyServicesContext(ctx context.Context, d
 			"quorum": m.ShamirThreshold,
 			"parts":  len(m.KeyGroups),
 		}).Info("Splitting data key with Shamir Secret Sharing")
-		parts, err = shamir.Split(dataKey, len(m.KeyGroups), int(m.ShamirThreshold))
+		parts, err = shamir.Split(dataKey, len(m.KeyGroups), m.ShamirThreshold)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("could not split data key into parts for Shamir: %s", err))
 			return

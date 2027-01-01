@@ -544,3 +544,170 @@ func createVaultKey(key *MasterKey) error {
 	_, err = client.Logical().Read(p)
 	return err
 }
+
+func TestParseAndValidate(t *testing.T) {
+	tests := []struct {
+		name        string
+		allowList   string
+		uri         string
+		parseErr    string
+		validateErr string
+	}{
+		{
+			name:      "all hosts ok",
+			allowList: AllowlistAllHosts,
+			uri:       "https://vault.example.com:8200/v1/transit/keys/keyName",
+		},
+		{
+			name:        "no host ok",
+			allowList:   AllowlistNoHosts,
+			uri:         "https://vault.example.com:8200/v1/transit/keys/keyName",
+			validateErr: "Allowlist does not allow \"https://vault.example.com:8200\"",
+		},
+		{
+			name:      "this host ok",
+			allowList: "https://vault.example.com:8200,foo",
+			uri:       "https://vault.example.com:8200/v1/transit/keys/keyName",
+		},
+		{
+			name:        "another host ok",
+			allowList:   "https://vault.example.com:820",
+			uri:         "https://vault.example.com:8200/v1/transit/keys/keyName",
+			validateErr: "Allowlist does not allow \"https://vault.example.com:8200\"",
+		},
+		{
+			name:        "protocol checked",
+			allowList:   "https://vault.example.com:8200",
+			uri:         "http://vault.example.com:8200/v1/transit/keys/keyName",
+			validateErr: "Allowlist does not allow \"http://vault.example.com:8200\"",
+		},
+		{
+			name:      "bad keyname",
+			allowList: "https://vault.example.com:8200",
+			uri:       "https://vault.example.com:8200/v1/transit/keys/..",
+			parseErr:  "Invalid Vault path: \"v1/transit/keys/..\"",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv(SopsHCVaultAllowlist, tt.allowList)
+			key, err := NewMasterKeyFromURI(tt.uri)
+			if tt.parseErr != "" {
+				assert.Error(t, err)
+				assert.ErrorContains(t, err, tt.parseErr)
+				return
+			}
+			assert.NoError(t, err)
+			err = key.validate()
+			if tt.validateErr != "" {
+				assert.Error(t, err)
+				assert.ErrorContains(t, err, tt.validateErr)
+				return
+			}
+			assert.NoError(t, err)
+		})
+	}
+}
+
+func TestValidate(t *testing.T) {
+	tests := []struct {
+		name        string
+		allowList   string
+		address     string
+		enginePath  string
+		keyName     string
+		validateErr string
+	}{
+		{
+			name:       "all hosts ok",
+			allowList:  AllowlistAllHosts,
+			address:    "https://vault.example.com:8200",
+			enginePath: "v1/transit/keys",
+			keyName:    "keyName",
+		},
+		{
+			name:        "no host ok",
+			allowList:   AllowlistNoHosts,
+			address:     "https://vault.example.com:8200",
+			enginePath:  "v1/transit/keys",
+			keyName:     "keyName",
+			validateErr: "Allowlist does not allow \"https://vault.example.com:8200\"",
+		},
+		{
+			name:       "this host ok",
+			allowList:  "https://vault.example.com:8200,foo",
+			address:    "https://vault.example.com:8200",
+			enginePath: "v1/transit/keys",
+			keyName:    "keyName",
+		},
+		{
+			name:        "another host ok",
+			allowList:   "https://vault.example.com:820",
+			address:     "https://vault.example.com:8200",
+			enginePath:  "v1/transit/keys",
+			keyName:     "keyName",
+			validateErr: "Allowlist does not allow \"https://vault.example.com:8200\"",
+		},
+		{
+			name:        "protocol checked",
+			allowList:   "https://vault.example.com:8200",
+			address:     "http://vault.example.com:8200",
+			enginePath:  "v1/transit/keys",
+			keyName:     "keyName",
+			validateErr: "Allowlist does not allow \"http://vault.example.com:8200\"",
+		},
+		{
+			name:        "bad path (invalid character)",
+			allowList:   "https://vault.example.com:8200",
+			address:     "https://vault.example.com:8200",
+			enginePath:  "v1/tran sit/keys",
+			keyName:     "key",
+			validateErr: "Invalid Vault engine path: \"v1/tran sit/keys\"",
+		},
+		{
+			name:        "bad path (..)",
+			allowList:   "https://vault.example.com:8200",
+			address:     "https://vault.example.com:8200",
+			enginePath:  "v1/../meh",
+			keyName:     "key",
+			validateErr: "Invalid Vault engine path: \"v1/../meh\"",
+		},
+		{
+			name:        "bad path (.)",
+			allowList:   "https://vault.example.com:8200",
+			address:     "https://vault.example.com:8200",
+			enginePath:  "v1/./meh",
+			keyName:     "key",
+			validateErr: "Invalid Vault engine path: \"v1/./meh\"",
+		},
+		{
+			name:        "bad keyname 1",
+			allowList:   "https://vault.example.com:8200",
+			address:     "https://vault.example.com:8200",
+			enginePath:  "v1/transit/keys",
+			keyName:     "..",
+			validateErr: "Invalid Vault key name: \"..\"",
+		},
+		{
+			name:        "bad keyname 2",
+			allowList:   "https://vault.example.com:8200",
+			address:     "https://vault.example.com:8200",
+			enginePath:  "v1/transit/keys",
+			keyName:     ".",
+			validateErr: "Invalid Vault key name: \".\"",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv(SopsHCVaultAllowlist, tt.allowList)
+			key := NewMasterKey(tt.address, tt.enginePath, tt.keyName)
+			err := key.validate()
+			if tt.validateErr != "" {
+				assert.Error(t, err)
+				assert.ErrorContains(t, err, tt.validateErr)
+				return
+			}
+			assert.NoError(t, err)
+		})
+	}
+}
