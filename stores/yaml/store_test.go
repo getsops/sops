@@ -394,6 +394,16 @@ i: &i [*h,*h,*h,*h,*h,*h,*h,*h,*h,*h]
 `,
 			expectedError: ptr("Error unmarshaling input YAML: Document contains excessive aliasing."),
 		},
+		{
+			name:          "invalid int tag in second document value",
+			input:         "a: 1\n---\nb: !!int notanint\n",
+			expectedError: ptr("Error unmarshaling input YAML: Error decoding YAML value: yaml: cannot decode !!str `notanint` as a !!int"),
+		},
+		{
+			name:          "invalid int tag in second document key",
+			input:         "a: 1\n---\n!!int badkey: value\n",
+			expectedError: ptr("Error unmarshaling input YAML: Error decoding YAML key: yaml: cannot decode !!str `badkey` as a !!int"),
+		},
 	}
 
 	for _, tt := range tests {
@@ -514,27 +524,4 @@ func TestHasSopsTopLevelKey(t *testing.T) {
 		},
 	})
 	assert.Equal(t, ok, false)
-}
-
-func TestLoadPlainFileRejectsInvalidScalarAndKeyDecodeErrors(t *testing.T) {
-	store := &Store{}
-	cases := []struct {
-		name string
-		in   string
-	}{
-		{
-			name: "invalid int tag in second document value",
-			in:   "a: 1\n---\nb: !!int notanint\n",
-		},
-		{
-			name: "invalid int tag in second document key",
-			in:   "a: 1\n---\n!!int badkey: value\n",
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			_, err := store.LoadPlainFile([]byte(tc.in))
-			assert.Error(t, err)
-		})
-	}
 }
