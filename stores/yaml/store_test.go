@@ -1,9 +1,11 @@
 package yaml
 
 import (
+	"bytes"
 	"testing"
 
 	"github.com/getsops/sops/v3"
+	"github.com/getsops/sops/v3/aes"
 	"github.com/getsops/sops/v3/config"
 	"github.com/stretchr/testify/assert"
 )
@@ -305,6 +307,97 @@ key2: value2
 `,
 		},
 		{
+			name: "comment inline on alias",
+			input: `a: &a
+    b: c
+d: *a # like a
+e: {}
+`,
+			expectedOutput: ptr(`a:
+    b: c
+# like a
+d:
+    b: c
+e: {}
+`),
+		},
+		{
+			name: "comment inline on alias, first key",
+			input: `a: &a [b]
+c:
+    # foo
+    d: *a # like a
+e: {}
+`,
+			expectedOutput: ptr(`a:
+    - b
+c:
+    # foo
+    # like a
+    d:
+        - b
+e: {}
+`),
+		},
+		{
+			name: "comment inline on list item in flow style",
+			input: `a:
+    - {b: c} # first
+    - [d] # second
+    - e # third
+    - f
+`,
+			expectedOutput: ptr(`a:
+    # first
+    - b: c
+    # second
+    - - d
+    - e # third
+    - f
+`),
+		},
+		{
+			name: "comment inline on empty map and list",
+			input: `a: {} # no map
+b: [] # no list
+c:
+    - {} # no map
+    - d
+`,
+		},
+		{
+			name: "comment after dash",
+			input: `a:
+    # foo
+    - # bar
+      b: c
+      d: e
+    - # baz
+      - f
+      - g
+`,
+			expectedBranches: &sops.TreeBranches{
+				sops.TreeBranch{
+					sops.TreeItem{
+						Key: "a",
+						Value: []interface{}{
+							sops.Comment{Value: " foo"},
+							sops.TreeBranch{
+								sops.TreeItem{Key: sops.Comment{Value: " bar"}, Value: nil},
+								sops.TreeItem{Key: "b", Value: "c"},
+								sops.TreeItem{Key: "d", Value: "e"},
+							},
+							[]interface{}{
+								sops.Comment{Value: " baz"},
+								"f",
+								"g",
+							},
+						},
+					},
+				},
+			},
+		},
+		{
 			name: "indent 1",
 			input: `## Configuration for prometheus-node-exporter subchart
 ##
@@ -428,6 +521,40 @@ i: &i [*h,*h,*h,*h,*h,*h,*h,*h,*h,*h]
 			} else {
 				assert.Equal(t, tt.input, string(bytes))
 			}
+		})
+	}
+}
+
+// The comments select which values are encrypted, so they must still be in the
+// same place when the encrypted file is read again.
+func TestEncryptedCommentRegexInList(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		input string
+	}{
+		{name: "inline, map", input: "a:\n    - {b: c, d: e} # sops:enc\n    - {b: c}\n"},
+		{name: "inline, list", input: "a:\n    - [b, c] # sops:enc\n    - [d]\n"},
+		{name: "after dash, map", input: "a:\n    - # sops:enc\n      b: c\n      d: e\n"},
+		{name: "after dash, list", input: "a:\n    - # sops:enc\n      - b\n      - c\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			store := &Store{}
+			branches, err := store.LoadPlainFile([]byte(tt.input))
+			assert.NoError(t, err)
+			tree := sops.Tree{Branches: branches, Metadata: sops.Metadata{EncryptedCommentRegex: "sops:enc"}}
+			cipher := aes.NewCipher()
+			key := bytes.Repeat([]byte{'k'}, 32)
+			encMAC, err := tree.Encrypt(key, cipher)
+			assert.NoError(t, err)
+
+			encrypted, err := store.EmitPlainFile(tree.Branches)
+			assert.NoError(t, err)
+			tree.Branches, err = store.LoadPlainFile(encrypted)
+			assert.NoError(t, err)
+
+			decMAC, err := tree.Decrypt(key, cipher)
+			assert.NoError(t, err)
+			assert.Equal(t, encMAC, decMAC)
 		})
 	}
 }
