@@ -28,7 +28,8 @@ key1: value
 key1_a: value
 # ^ comment 1
 ---
-key2: value2`,
+key2: value2
+key3: aa bb cc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr ss tt uu vv ww xx yy zz aa bb cc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr ss tt uu vv ww xx yy zz`,
 			expectedBranches: &sops.TreeBranches{
 				sops.TreeBranch{
 					sops.TreeItem{
@@ -53,6 +54,10 @@ key2: value2`,
 						Key:   "key2",
 						Value: "value2",
 					},
+					sops.TreeItem{
+						Key:   "key3",
+						Value: "aa bb cc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr ss tt uu vv ww xx yy zz aa bb cc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr ss tt uu vv ww xx yy zz",
+					},
 				},
 			},
 			expectedOutput: ptr(`# comment 0
@@ -61,6 +66,7 @@ key1_a: value
 # ^ comment 1
 ---
 key2: value2
+key3: aa bb cc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr ss tt uu vv ww xx yy zz aa bb cc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr ss tt uu vv ww xx yy zz
 `),
 		},
 		{
@@ -335,11 +341,17 @@ prometheus-node-exporter:
 		},
 		{
 			name: "multiline string with leading tab",
-			input: `value: "\tfoo\n\tbar\n"
+			input: `value: |4
+    	foo
+    	bar
 list:
-    - "\tfoo\n\tbar\n"
+    - |2
+      	foo
+      	bar
     - baz
-? "\tfoo\n\tbar\n"
+? |4
+    	foo
+    	bar
 : key
 `,
 			expectedBranches: &sops.TreeBranches{
@@ -364,8 +376,20 @@ rootunique:
   key2: "value"
   key2: "foo"
 `,
-			expectedError: ptr(`yaml: unmarshal errors:
-  line 3: mapping key "hello" already defined at line 2`),
+			expectedError: ptr(`yaml: construct errors: line 3: mapping key "hello" already defined at line 2`),
+		},
+		{
+			name: "duplicate attributes 2",
+			input: `
+foo: bar
+---
+hello: Sops config file
+hello: Duplicates are not ok
+rootunique:
+  key2: "value"
+  key2: "foo"
+`,
+			expectedError: ptr(`Error unmarshaling input YAML: mapping key "hello" already defined`),
 		},
 		{
 			name: "recursive aliases",
@@ -397,12 +421,71 @@ i: &i [*h,*h,*h,*h,*h,*h,*h,*h,*h,*h]
 		{
 			name:          "invalid int tag in second document value",
 			input:         "a: 1\n---\nb: !!int notanint\n",
-			expectedError: ptr("Error unmarshaling input YAML: Error decoding YAML value: yaml: cannot decode !!str `notanint` as a !!int"),
+			expectedError: ptr("Error unmarshaling input YAML: Error decoding YAML value: go-yaml load error in resolver at <unknown position>: cannot construct !!str `notanint` as a !!int"),
 		},
 		{
 			name:          "invalid int tag in second document key",
 			input:         "a: 1\n---\n!!int badkey: value\n",
-			expectedError: ptr("Error unmarshaling input YAML: Error decoding YAML key: yaml: cannot decode !!str `badkey` as a !!int"),
+			expectedError: ptr("Error unmarshaling input YAML: Error decoding YAML key: go-yaml load error in resolver at <unknown position>: cannot construct !!str `badkey` as a !!int"),
+		},
+		{
+			name:          "non-scalar as key 1",
+			input:         "? [1]\n: foo\n",
+			expectedError: ptr("yaml: construct errors: line 1: cannot construct !!seq into string"),
+		},
+		{
+			name:          "non-scalar as key 2",
+			input:         "? {a: b}\n: foo\n",
+			expectedError: ptr("yaml: construct errors: line 1: cannot construct !!map into string"),
+		},
+		{
+			name:          "non-scalar as key 3",
+			input:         "foo: bar\n---\n? [1]\n: foo\n",
+			expectedError: ptr("Error unmarshaling input YAML: YAML keys that are not scalars are not supported"),
+		},
+		{
+			name:          "non-scalar as key 4",
+			input:         "foo: bar\n---\n? {a: b}\n: foo\n",
+			expectedError: ptr("Error unmarshaling input YAML: YAML keys that are not scalars are not supported"),
+		},
+		{
+			name:  "uint64 value 1",
+			input: "foo: 18446744073709551615\n", // 2^64 - 1
+			expectedBranches: &sops.TreeBranches{
+				sops.TreeBranch{
+					sops.TreeItem{Key: "foo", Value: 1.8446744073709552e+19},
+				},
+			},
+			expectedOutput: ptr("foo: 1.8446744073709552e+19\n"),
+		},
+		{
+			name:  "uint64 value 2",
+			input: "foo: 9223372036854775808\n", // 2^63
+			expectedBranches: &sops.TreeBranches{
+				sops.TreeBranch{
+					sops.TreeItem{Key: "foo", Value: 9.223372036854776e+18},
+				},
+			},
+			expectedOutput: ptr("foo: 9.223372036854776e+18\n"),
+		},
+		{
+			name:  "int64 value",
+			input: "foo: 9223372036854775807\n", // 2^63 - 1
+			expectedBranches: &sops.TreeBranches{
+				sops.TreeBranch{
+					sops.TreeItem{Key: "foo", Value: 9223372036854775807},
+				},
+			},
+		},
+		{
+			name: "merge key",
+			input: `
+bar: &bar
+  baz: bam
+foo:
+  <<: *bar
+`,
+			expectedError: ptr("Error unmarshaling input YAML: YAML merge keys are not supported by SOPS since comment handling with them is an open question"),
 		},
 	}
 
@@ -483,9 +566,28 @@ key1_a: value
 `,
 		},
 		{
+			name: "tree branch with long value",
+			input: sops.TreeBranch{
+				sops.TreeItem{
+					Key:   "key2",
+					Value: "value2",
+				},
+				sops.TreeItem{
+					Key:   "key3",
+					Value: "aa bb cc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr ss tt uu vv ww xx yy zz aa bb cc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr ss tt uu vv ww xx yy zz",
+				},
+			},
+			expectedOutput: `key2: value2
+key3: aa bb cc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr ss tt uu vv ww xx yy zz aa bb cc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr ss tt uu vv ww xx yy zz
+`,
+		},
+		{
 			name:           "multiline string with leading tab",
 			input:          "\tfoo\n\tbar\n",
-			expectedOutput: "\"\\tfoo\\n\\tbar\\n\"\n",
+			expectedOutput: `|4
+    	foo
+    	bar
+`,
 		},
 	}
 
