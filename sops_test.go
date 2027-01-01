@@ -31,7 +31,7 @@ func TestEmitAsMapNonStringKey(t *testing.T) {
 		}
 		for _, tt := range tests {
 				t.Run(tt.name, func(t *testing.T) {
-						_, err := tt.branch.EmitAsMap()
+						_, err := EmitAsMap(TreeBranches{tt.branch})
 						require.ErrorContains(t, err, "cannot emit non-string key")
 				})
 		}
