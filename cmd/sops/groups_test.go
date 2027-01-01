@@ -192,3 +192,50 @@ func TestGroupsAddKeyGroup(t *testing.T) {
 		})
 	}
 }
+
+func TestGroupsDeleteToSingleGroupClearsThreshold(t *testing.T) {
+	isolateAgeEnvironment(t)
+	first, second, third := newTestAgeKey(t), newTestAgeKey(t), newTestAgeKey(t)
+	path := encryptTestFile(t, "secret: value\n", []sops.KeyGroup{{first}, {second}})
+
+	require.NoError(t, groups.Delete(groups.DeleteOpts{
+		InputPath:       path,
+		InputStore:      testYAMLStore(),
+		OutputStore:     testYAMLStore(),
+		Group:           1,
+		ShamirThreshold: 1,
+		InPlace:         true,
+		KeyServices:     testKeyServices(),
+	}))
+	require.NoError(t, groups.Add(groups.AddOpts{
+		InputPath:   path,
+		InputStore:  testYAMLStore(),
+		OutputStore: testYAMLStore(),
+		Group:       sops.KeyGroup{third},
+		InPlace:     true,
+		KeyServices: testKeyServices(),
+	}))
+	require.Equal(t, "secret: value\n", decryptTestFile(t, path))
+}
+
+func TestGroupsDeleteRejectsNegativeThreshold(t *testing.T) {
+	isolateAgeEnvironment(t)
+	first, second := newTestAgeKey(t), newTestAgeKey(t)
+	path := encryptTestFile(t, "secret: value\n", []sops.KeyGroup{{first}, {second}})
+	before, err := os.ReadFile(path)
+	require.NoError(t, err)
+
+	err = groups.Delete(groups.DeleteOpts{
+		InputPath:       path,
+		InputStore:      testYAMLStore(),
+		OutputStore:     testYAMLStore(),
+		Group:           1,
+		ShamirThreshold: -1,
+		InPlace:         true,
+		KeyServices:     testKeyServices(),
+	})
+	require.Error(t, err)
+	after, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, string(before), string(after))
+}

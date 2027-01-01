@@ -33,6 +33,9 @@ func Delete(opts DeleteOpts) error {
 	if opts.Group >= uint(len(tree.Metadata.KeyGroups)) {
 		return fmt.Errorf("key group %d does not exist, the file has %d key group(s)", opts.Group, len(tree.Metadata.KeyGroups))
 	}
+	if opts.ShamirThreshold < 0 {
+		return fmt.Errorf("the Shamir threshold must not be negative, got %d", opts.ShamirThreshold)
+	}
 	dataKey, err := tree.Metadata.GetDataKeyWithKeyServices(opts.KeyServices, opts.DecryptionOrder)
 	if err != nil {
 		return common.NewExitError(err, codes.CouldNotRetrieveKey)
@@ -41,6 +44,11 @@ func Delete(opts DeleteOpts) error {
 
 	if opts.ShamirThreshold != 0 {
 		tree.Metadata.ShamirThreshold = opts.ShamirThreshold
+	}
+
+	if len(tree.Metadata.KeyGroups) == 1 {
+		// The threshold isn't used with a single key group, and 1 is invalid once there are more.
+		tree.Metadata.ShamirThreshold = 0
 	}
 
 	if len(tree.Metadata.KeyGroups) < tree.Metadata.ShamirThreshold {
