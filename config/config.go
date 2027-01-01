@@ -500,6 +500,10 @@ func configFromRule(rule *creationRule, kmsEncryptionContext map[string]*string)
 		return nil, err
 	}
 
+	if rule.ShamirThreshold < 0 {
+		return nil, fmt.Errorf("error loading config: shamir_threshold must not be negative, got %v", rule.ShamirThreshold)
+	}
+
 	return &Config{
 		KeyGroups:               groups,
 		ShamirThreshold:         rule.ShamirThreshold,

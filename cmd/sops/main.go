@@ -24,6 +24,7 @@ import (
 	"github.com/getsops/sops/v3/age"
 	_ "github.com/getsops/sops/v3/audit"
 	"github.com/getsops/sops/v3/azkv"
+	"github.com/getsops/sops/v3/cache"
 	"github.com/getsops/sops/v3/cmd/sops/codes"
 	"github.com/getsops/sops/v3/cmd/sops/common"
 	"github.com/getsops/sops/v3/cmd/sops/subcommand/exec"
@@ -33,7 +34,6 @@ import (
 	publishcmd "github.com/getsops/sops/v3/cmd/sops/subcommand/publish"
 	"github.com/getsops/sops/v3/cmd/sops/subcommand/updatekeys"
 	"github.com/getsops/sops/v3/config"
-	"github.com/getsops/sops/v3/cache"
 	"github.com/getsops/sops/v3/gcpkms"
 	"github.com/getsops/sops/v3/hckms"
 	"github.com/getsops/sops/v3/hcvault"
@@ -765,13 +765,17 @@ func main() {
 						if err != nil {
 							return toExitError(err)
 						}
+						shamirThreshold, err := parseShamirThreshold(c)
+						if err != nil {
+							return toExitError(err)
+						}
 						return groups.Add(groups.AddOpts{
 							InputPath:       c.String("file"),
 							InPlace:         c.Bool("in-place"),
 							InputStore:      inputStore,
 							OutputStore:     outputStore,
 							Group:           group,
-							ShamirThreshold: c.Int("shamir-secret-sharing-threshold"),
+							ShamirThreshold: shamirThreshold,
 							KeyServices:     keyservices(c),
 							DecryptionOrder: order,
 							OutputMode:      c.String("output-mode"),
@@ -829,13 +833,17 @@ func main() {
 						if err != nil {
 							return toExitError(err)
 						}
+						shamirThreshold, err := parseShamirThreshold(c)
+						if err != nil {
+							return toExitError(err)
+						}
 						return groups.Delete(groups.DeleteOpts{
 							InputPath:       c.String("file"),
 							InPlace:         c.Bool("in-place"),
 							InputStore:      inputStore,
 							OutputStore:     outputStore,
 							Group:           uint(group),
-							ShamirThreshold: c.Int("shamir-secret-sharing-threshold"),
+							ShamirThreshold: shamirThreshold,
 							KeyServices:     keyservices(c),
 							DecryptionOrder: order,
 							OutputMode:      c.String("output-mode"),
@@ -894,11 +902,15 @@ func main() {
 				if err != nil {
 					return toExitError(err)
 				}
+				shamirThreshold, err := parseShamirThreshold(c)
+				if err != nil {
+					return toExitError(err)
+				}
 				failedCounter := 0
 				for _, path := range c.Args() {
 					err := updatekeys.UpdateKeys(updatekeys.Opts{
 						InputPath:                path,
-						ShamirThreshold:          c.Int("shamir-secret-sharing-threshold"),
+						ShamirThreshold:          shamirThreshold,
 						KeyServices:              keyservices(c),
 						DecryptionOrder:          order,
 						Interactive:              !c.Bool("yes"),
@@ -2779,11 +2791,19 @@ func loadConfig(c *cli.Context, file string, kmsEncryptionContext map[string]*st
 	return conf, nil
 }
 
-func shamirThreshold(c *cli.Context, file string, optionalConfig *config.Config) (int, error) {
-	if c.Int("shamir-secret-sharing-threshold") != 0 {
-		return c.Int("shamir-secret-sharing-threshold"), nil
+func parseShamirThreshold(c *cli.Context) (int, error) {
+	threshold := c.Int("shamir-secret-sharing-threshold")
+	if threshold < 0 {
+		return 0, fmt.Errorf("Shamir threshold must not be negative, got %v", threshold)
 	}
-	var err error
+	return threshold, nil
+}
+
+func shamirThreshold(c *cli.Context, file string, optionalConfig *config.Config) (int, error) {
+	threshold, err := parseShamirThreshold(c)
+	if threshold != 0 || err != nil {
+		return threshold, err
+	}
 	conf := optionalConfig
 	if conf == nil {
 		conf, err = loadConfig(c, file, nil)
