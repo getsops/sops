@@ -822,7 +822,10 @@ func main() {
 						if c.NArg() != 1 {
 							return common.NewExitError(fmt.Errorf("error: exactly one positional argument (index) required"), codes.ErrorGeneric)
 						}
-						group, err := strconv.ParseUint(c.Args().First(), 10, 32)
+						group, err := strconv.ParseUint(c.Args().First(), 10, 31)
+						// bitSize 31 instead of 32: groups.Delete converts this value to
+						// int, which only always fits when the parsed value is < 2^31.
+						// (The maximum number of groups is 255 anyway, shamir/shamir.go.)
 						if err != nil {
 							return fmt.Errorf("failed to parse [index] argument: %s", err)
 						}
