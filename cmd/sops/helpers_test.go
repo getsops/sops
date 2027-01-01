@@ -63,27 +63,34 @@ func testKeyServices() []keyservice.KeyServiceClient {
 	return []keyservice.KeyServiceClient{keyservice.NewLocalClient()}
 }
 
-// encryptTestFile writes plaintext YAML to a temporary file, encrypts it in
-// place with the given key groups, and returns the file's path.
-func encryptTestFile(t *testing.T, plaintext string, groups []sops.KeyGroup) string {
+// encryptTestFileWithConfig writes plaintext YAML to a temporary file, encrypts it in
+// place with the given encryption config, and returns the file's path.
+func encryptTestFileWithConfig(t *testing.T, plaintext string, config common.EncryptConfig) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "secret.yaml")
 	require.NoError(t, os.WriteFile(path, []byte(plaintext), 0600))
 	store := testYAMLStore()
 	encrypted, err := encrypt(encryptOpts{
-		Cipher:      aes.NewCipher(),
-		InputStore:  store,
-		OutputStore: store,
-		InputPath:   path,
-		KeyServices: testKeyServices(),
-		EncryptConfig: common.EncryptConfig{
-			KeyGroups:         groups,
-			UnencryptedSuffix: sops.DefaultUnencryptedSuffix,
-		},
+		Cipher:        aes.NewCipher(),
+		InputStore:    store,
+		OutputStore:   store,
+		InputPath:     path,
+		KeyServices:   testKeyServices(),
+		EncryptConfig: config,
 	})
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(path, encrypted, 0600))
 	return path
+}
+
+// encryptTestFile writes plaintext YAML to a temporary file, encrypts it in
+// place with the given key groups, and returns the file's path.
+func encryptTestFile(t *testing.T, plaintext string, groups []sops.KeyGroup) string {
+	t.Helper()
+	return encryptTestFileWithConfig(t, plaintext, common.EncryptConfig{
+		KeyGroups:         groups,
+		UnencryptedSuffix: sops.DefaultUnencryptedSuffix,
+	})
 }
 
 // decryptTestFile decrypts the file at path and returns the plaintext YAML.
