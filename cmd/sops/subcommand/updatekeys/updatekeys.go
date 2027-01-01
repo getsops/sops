@@ -2,9 +2,12 @@ package updatekeys
 
 import (
 	"fmt"
-	"log"
+	logger "log"
 	"os"
 	"path/filepath"
+	"slices"
+
+	"github.com/sirupsen/logrus"
 
 	"github.com/getsops/sops/v3"
 	"github.com/getsops/sops/v3/cmd/sops/codes"
@@ -12,20 +15,50 @@ import (
 	"github.com/getsops/sops/v3/config"
 	"github.com/getsops/sops/v3/keys"
 	"github.com/getsops/sops/v3/keyservice"
+	"github.com/getsops/sops/v3/logging"
 )
+
+const (
+	// Do not rotate file encryption key.
+	RotateNever = "never"
+	// Rotate file encryption key when keys were removed or added, or when the Shamir threshold changes.
+	RotateKeyChange = "on-change"
+	// Rotate file encryption key when keys were removed.
+	RotateRemoval = "on-removal"
+	// The default is to not rotate the file encryption key.
+	RotateDefault = RotateNever
+)
+
+var (
+	log *logrus.Logger
+)
+
+func init() {
+	log = logging.NewLogger("CMD")
+}
+
+func CheckRotateFlag(rotate string) error {
+	if rotate == "" || rotate == RotateNever || rotate == RotateKeyChange || rotate == RotateRemoval {
+		return nil
+	}
+	return fmt.Errorf("--rotate must be one of '%s', '%s', or '%s'", RotateNever, RotateKeyChange, RotateRemoval)
+}
 
 // Opts represents key operation options and config
 type Opts struct {
-	InputPath                string
-	ShamirThreshold          int
-	KeyServices              []keyservice.KeyServiceClient
-	DecryptionOrder          []string
-	Interactive              bool
-	EnsureConfigOrder        bool
-	UseConfigShamirThreshold bool
-	ConfigPath               string
-	InputType                string
-	OutputMode               string
+	InputPath                 string
+	ShamirThreshold           int
+	KeyServices               []keyservice.KeyServiceClient
+	DecryptionOrder           []string
+	Interactive               bool
+	EnsureConfigOrder         bool
+	UseConfigShamirThreshold  bool
+	ConfigPath                string
+	InputType                 string
+	OutputMode                string
+	Rotate                    string
+	Cipher                    sops.Cipher
+	AcceptUnencryptedComments bool
 }
 
 // UpdateKeys update the keys for a given file
@@ -54,7 +87,7 @@ func updateFile(opts Opts) error {
 	if err != nil {
 		return fmt.Errorf("invalid --input-type: %w", err)
 	}
-	log.Printf("Syncing keys for file %s", opts.InputPath)
+	logger.Printf("Syncing keys for file %s", opts.InputPath)
 	tree, err := common.LoadEncryptedFile(store, opts.InputPath)
 	if err != nil {
 		return err
@@ -68,13 +101,9 @@ func updateFile(opts Opts) error {
 	}
 
 	diffs := common.DiffKeyGroups(tree.Metadata.KeyGroups, conf.KeyGroups, opts.EnsureConfigOrder)
-	keysWillChange := false
-	for _, diff := range diffs {
-		if len(diff.Added) > 0 || len(diff.Removed) > 0 || diff.OrderChanged {
-			keysWillChange = true
-			break
-		}
-	}
+	keysWillChange := slices.ContainsFunc(diffs, func(diff common.Diff) bool {
+		return len(diff.Added) > 0 || len(diff.Removed) > 0 || diff.OrderChanged
+	})
 
 	shamirThreshold := tree.Metadata.ShamirThreshold
 	if opts.UseConfigShamirThreshold {
@@ -91,7 +120,7 @@ func updateFile(opts Opts) error {
 	var shamirThresholdWillChange = tree.Metadata.ShamirThreshold != shamirThreshold
 
 	if !keysWillChange && !shamirThresholdWillChange {
-		log.Printf("File %s already up to date", opts.InputPath)
+		logger.Printf("File %s already up to date", opts.InputPath)
 		return nil
 	}
 	fmt.Printf("The following changes will be made to the file's groups:\n")
@@ -108,40 +137,74 @@ func updateFile(opts Opts) error {
 			}
 		}
 		if response == "n" {
-			log.Printf("File %s left unchanged", opts.InputPath)
+			logger.Printf("File %s left unchanged", opts.InputPath)
 			return nil
 		}
 	}
-	key, err := tree.Metadata.GetDataKeyWithKeyServices(opts.KeyServices, opts.DecryptionOrder)
-	if err != nil {
-		return common.NewExitError(err, codes.CouldNotRetrieveKey)
+	shouldRotate := false
+	if opts.Rotate == RotateKeyChange {
+		shouldRotate = shamirThresholdWillChange || slices.ContainsFunc(diffs, func(diff common.Diff) bool {
+			return len(diff.Added) > 0 || len(diff.Removed) > 0
+		})
 	}
-	oldGroups := tree.Metadata.KeyGroups
-	tree.Metadata.KeyGroups = conf.KeyGroups
-	tree.Metadata.ShamirThreshold = shamirThreshold
-	toEncrypt := &tree.Metadata
-	// With a single key group every key encrypts the data key itself, so keys
-	// that stay keep their ciphertext and only added keys are encrypted. With
-	// several groups each key encrypts a Shamir share, and the shares are
-	// split again, so every key is encrypted anew.
-	// An empty group is left to UpdateMasterKeys, which rejects it.
-	if len(oldGroups) == 1 && len(conf.KeyGroups) == 1 && len(conf.KeyGroups[0]) > 0 {
-		keepEncryptedKeys(conf.KeyGroups[0], oldGroups[0])
-		var added sops.KeyGroup
-		for _, key := range conf.KeyGroups[0] {
-			if len(key.EncryptedDataKey()) == 0 {
-				added = append(added, key)
+	if opts.Rotate == RotateRemoval {
+		shouldRotate = slices.ContainsFunc(diffs, func(diff common.Diff) bool {
+			return len(diff.Removed) > 0
+		})
+	}
+	rotateSuffix := ""
+	if shouldRotate {
+		tree, err = common.RotateEncryptedTree(tree, common.RotateTreeOpts{
+			RejectKMSEncryptionContextBug: true,
+			Cipher:                        opts.Cipher,
+			IgnoreMAC:                     false,
+			KeyServices:                   opts.KeyServices,
+			DecryptionOrder:               opts.DecryptionOrder,
+			AcceptUnencryptedComments:     opts.AcceptUnencryptedComments,
+			NewKeyGroups:                  conf.KeyGroups,
+			NewShamirThreshold:            shamirThreshold,
+		})
+		if err != nil {
+			return err
+		}
+		rotateSuffix = " and encryption key rotated"
+	} else {
+		if slices.ContainsFunc(diffs, func(diff common.Diff) bool {
+			return len(diff.Removed) > 0
+		}) {
+			log.Warn("When existing keys are removed from a file, we strongly suggest to rotate the encryption key. You can use updatekey's --rotate option for that. Not rotating the encryption keys can give removed keys access to future versions of this file!")
+		}
+		key, err := tree.Metadata.GetDataKeyWithKeyServices(opts.KeyServices, opts.DecryptionOrder)
+		if err != nil {
+			return common.NewExitError(err, codes.CouldNotRetrieveKey)
+		}
+		oldGroups := tree.Metadata.KeyGroups
+		tree.Metadata.KeyGroups = conf.KeyGroups
+		tree.Metadata.ShamirThreshold = shamirThreshold
+		toEncrypt := &tree.Metadata
+		// With a single key group every key encrypts the data key itself, so keys
+		// that stay keep their ciphertext and only added keys are encrypted. With
+		// several groups each key encrypts a Shamir share, and the shares are
+		// split again, so every key is encrypted anew.
+		// An empty group is left to UpdateMasterKeys, which rejects it.
+		if len(oldGroups) == 1 && len(conf.KeyGroups) == 1 && len(conf.KeyGroups[0]) > 0 {
+			keepEncryptedKeys(conf.KeyGroups[0], oldGroups[0])
+			var added sops.KeyGroup
+			for _, key := range conf.KeyGroups[0] {
+				if len(key.EncryptedDataKey()) == 0 {
+					added = append(added, key)
+				}
+			}
+			toEncrypt = nil
+			if len(added) > 0 {
+				toEncrypt = &sops.Metadata{KeyGroups: []sops.KeyGroup{added}}
 			}
 		}
-		toEncrypt = nil
-		if len(added) > 0 {
-			toEncrypt = &sops.Metadata{KeyGroups: []sops.KeyGroup{added}}
-		}
-	}
-	if toEncrypt != nil {
-		errs := toEncrypt.UpdateMasterKeysWithKeyServices(key, opts.KeyServices)
-		if len(errs) > 0 {
-			return fmt.Errorf("error updating one or more master keys: %s", errs)
+		if toEncrypt != nil {
+			errs := toEncrypt.UpdateMasterKeysWithKeyServices(key, opts.KeyServices)
+			if len(errs) > 0 {
+				return fmt.Errorf("error updating one or more master keys: %s", errs)
+			}
 		}
 	}
 	output, err := store.EmitEncryptedFile(*tree)
@@ -152,7 +215,7 @@ func updateFile(opts Opts) error {
 	if err != nil {
 		return err
 	}
-	log.Printf("File %s synced with new keys", opts.InputPath)
+	logger.Printf("File %s synced with new keys%s", opts.InputPath, rotateSuffix)
 	return nil
 }
 

@@ -5,7 +5,6 @@ import (
 	"slices"
 
 	"github.com/getsops/sops/v3"
-	"github.com/getsops/sops/v3/audit"
 	"github.com/getsops/sops/v3/cmd/sops/codes"
 	"github.com/getsops/sops/v3/cmd/sops/common"
 	"github.com/getsops/sops/v3/keys"
@@ -38,45 +37,29 @@ func rotate(opts rotateOpts) ([]byte, error) {
 		return nil, err
 	}
 
-	audit.SubmitEvent(audit.RotateEvent{
-		File: tree.FilePath,
-	})
-
-	_, err = common.DecryptTree(common.DecryptTreeOpts{
-		Cipher:                    opts.Cipher,
-		IgnoreMac:                 opts.IgnoreMAC,
-		Tree:                      tree,
-		KeyServices:               opts.KeyServices,
-		DecryptionOrder:           opts.DecryptionOrder,
-		AcceptUnencryptedComments: opts.AcceptUnencryptedComments,
-	})
-	if err != nil {
-		return nil, err
-	}
-
+	keyGroups := slices.Clone(tree.Metadata.KeyGroups)
 	// Add new master keys
 	for _, key := range opts.AddMasterKeys {
-		tree.Metadata.KeyGroups[0] = append(tree.Metadata.KeyGroups[0], key)
+		keyGroups[0] = append(keyGroups[0], key)
 	}
 	// Remove master keys
 	for _, rmKey := range opts.RemoveMasterKeys {
-		for i := range tree.Metadata.KeyGroups {
-			tree.Metadata.KeyGroups[i] = slices.DeleteFunc(tree.Metadata.KeyGroups[i], func(groupKey keys.MasterKey) bool {
+		for i := range keyGroups {
+			keyGroups[i] = slices.DeleteFunc(slices.Clone(keyGroups[i]), func(groupKey keys.MasterKey) bool {
 				return rmKey.ToString() == groupKey.ToString()
 			})
 		}
 	}
 
-	// Create a new data key
-	dataKey, errs := tree.GenerateDataKeyWithKeyServices(opts.KeyServices)
-	if len(errs) > 0 {
-		err = fmt.Errorf("Could not generate data key: %s", errs)
-		return nil, err
-	}
-
-	// Reencrypt the file with the new key
-	err = common.EncryptTree(common.EncryptTreeOpts{
-		DataKey: dataKey, Tree: tree, Cipher: opts.Cipher,
+	tree, err = common.RotateEncryptedTree(tree, common.RotateTreeOpts{
+		RejectKMSEncryptionContextBug: false,
+		Cipher:                        opts.Cipher,
+		IgnoreMAC:                     opts.IgnoreMAC,
+		KeyServices:                   opts.KeyServices,
+		DecryptionOrder:               opts.DecryptionOrder,
+		AcceptUnencryptedComments:     opts.AcceptUnencryptedComments,
+		NewKeyGroups:                  keyGroups,
+		NewShamirThreshold:            tree.Metadata.ShamirThreshold,
 	})
 	if err != nil {
 		return nil, err
