@@ -146,3 +146,35 @@ func TestAllowlistAllow(t *testing.T) {
 	assert.Equal(t, al.Allows("http://foo:8080/"), false)
 	assert.Equal(t, al.Allows(""), false)
 }
+
+func TestAllowlistRejectsTraversalAndQuery(t *testing.T) {
+	al, err := ParseAllowlistString("https://vault.example.com/team-a,https://myvault.vault.azure.net", "testAllowList")
+	assert.NoError(t, err)
+
+	// Valid subpaths remain allowed.
+	assert.True(t, al.Allows("https://vault.example.com/team-a"))
+	assert.True(t, al.Allows("https://vault.example.com/team-a/"))
+	assert.True(t, al.Allows("https://vault.example.com/team-a/sub"))
+	assert.True(t, al.Allows("https://myvault.vault.azure.net"))
+	assert.True(t, al.Allows("https://myvault.vault.azure.net/"))
+
+	// Path traversal, encoded separators/dots, backslashes, and unexpected query/fragment are rejected.
+	for _, bad := range []string{
+		"https://vault.example.com/team-a/../team-b",
+		"https://vault.example.com/team-a/./sub",
+		"https://vault.example.com/team-a/%2e%2e/team-b",
+		"https://vault.example.com/team-a/%2E%2E/team-b",
+		"https://vault.example.com/team-a/foo%2fbar",
+		"https://vault.example.com/team-a/foo%5cbar",
+		"https://vault.example.com/team-a\\..\\team-b",
+		"https://vault.example.com/team-a/..",
+		"https://vault.example.com/team-a/%zz",
+		"https://vault.example.com/team-a/?redirect=https://evil.example",
+		"https://vault.example.com/team-a/#frag",
+		"https://myvault.vault.azure.net/?api-version=1",
+		"https://myvault.vault.azure.net/#frag",
+		"https://myvault.vault.azure.net/../other",
+	} {
+		assert.Falsef(t, al.Allows(bad), "expected allowlist to reject %q", bad)
+	}
+}
