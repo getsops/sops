@@ -20,13 +20,14 @@ func TestUnset(t *testing.T) {
 	key := newTestAgeKey(t)
 	store := yaml.NewStore(&config.YAMLStoreConfig{})
 	for _, tt := range []struct {
-		name             string
-		content          string
-		config           common.EncryptConfig
-		path             []interface{}
-		keys             []interface{}
-		encryptedRegexes []string
-		unsetErr         string
+		name            string
+		content         string
+		config          common.EncryptConfig
+		path            []interface{}
+		keys            []interface{}
+		foundRegexes    []string
+		notFoundRegexes []string
+		unsetErr        string
 	}{
 		{
 			name:    "key not found",
@@ -39,7 +40,23 @@ func TestUnset(t *testing.T) {
 			unsetErr: "Key not found: z",
 		},
 		{
-			name:    "simple",
+			name:    "simple slice",
+			content: "foo:\n  # comment\n- x",
+			config: common.EncryptConfig{
+				KeyGroups:         []sops.KeyGroup{{key}},
+				UnencryptedSuffix: sops.DefaultUnencryptedSuffix,
+			},
+			path: []interface{}{"foo", 0},
+			keys: []interface{}{"foo"},
+			foundRegexes: []string{
+				"\n *- ENC\\[[^]]+,type:comment",
+			},
+			notFoundRegexes: []string{
+				"\n    - [^E]",
+			},
+		},
+		{
+			name:    "simple map",
 			content: "# comment\nx: y",
 			config: common.EncryptConfig{
 				KeyGroups:         []sops.KeyGroup{{key}},
@@ -49,7 +66,7 @@ func TestUnset(t *testing.T) {
 			keys: []interface{}{sops.Comment{Value: " comment"}},
 		},
 		{
-			name:    "unencrypted_comment_regex",
+			name:    "unencrypted_comment_regex in branch",
 			content: "foo: bar\n# sops:plain\nx: y\nbaz: bam",
 			config: common.EncryptConfig{
 				KeyGroups:               []sops.KeyGroup{{key}},
@@ -57,13 +74,13 @@ func TestUnset(t *testing.T) {
 			},
 			path: []interface{}{"x"},
 			keys: []interface{}{"foo", "baz"},
-			encryptedRegexes: []string{
+			foundRegexes: []string{
 				"^foo: ENC\\[",
 				"\nbaz: ENC\\[",
 			},
 		},
 		{
-			name:    "encrypted_comment_regex",
+			name:    "encrypted_comment_regex in branch",
 			content: "foo: bar\n# sops:secret\nx: y\nbaz: bam",
 			config: common.EncryptConfig{
 				KeyGroups:             []sops.KeyGroup{{key}},
@@ -71,9 +88,35 @@ func TestUnset(t *testing.T) {
 			},
 			path: []interface{}{"x"},
 			keys: []interface{}{"foo", "baz"},
-			encryptedRegexes: []string{
+			foundRegexes: []string{
 				"^foo: bar\n",
 				"\nbaz: bam\n",
+			},
+		},
+		{
+			name:    "unencrypted_comment_regex in slice",
+			content: "foo:\n- bar\n  # sops:plain\n- x\n- bam",
+			config: common.EncryptConfig{
+				KeyGroups:               []sops.KeyGroup{{key}},
+				UnencryptedCommentRegex: "sops:plain",
+			},
+			path: []interface{}{"foo", 1},
+			keys: []interface{}{"foo"},
+			notFoundRegexes: []string{
+				"\n    - [^E]",
+			},
+		},
+		{
+			name:    "encrypted_comment_regex in slice",
+			content: "foo:\n- bar\n  # sops:secret\n- x\n- bam",
+			config: common.EncryptConfig{
+				KeyGroups:             []sops.KeyGroup{{key}},
+				EncryptedCommentRegex: "sops:secret",
+			},
+			path: []interface{}{"foo", 1},
+			keys: []interface{}{"foo"},
+			notFoundRegexes: []string{
+				"\n    - ENC",
 			},
 		},
 	} {
@@ -97,10 +140,16 @@ func TestUnset(t *testing.T) {
 			}
 			require.NoError(t, err)
 
-			for _, regex := range tt.encryptedRegexes {
+			for _, regex := range tt.foundRegexes {
 				matched, _ := regexp.Match(regex, result)
 				if !matched {
 					t.Errorf("Regex %q does not match output: %q", regex, string(result))
+				}
+			}
+			for _, regex := range tt.notFoundRegexes {
+				matched, _ := regexp.Match(regex, result)
+				if matched {
+					t.Errorf("Regex %q does match output: %q", regex, string(result))
 				}
 			}
 

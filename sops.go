@@ -341,6 +341,25 @@ func unset(branch interface{}, path []interface{}, metadata *Metadata) (interfac
 		}
 		if len(path) == 1 {
 			branch = slices.Delete(branch, position, position+1)
+			if metadata != nil && position > 0 {
+				// Here we know that at least one of (un)encrypted_comment_regex is set,
+				// so checking whether this is a comment before testing which of them
+				// is not "" is OK.
+				if c, ok := branch[position-1].(Comment); ok {
+					// Only one of UnencryptedCommentRegex and EncryptedCommentRegex can be non-empty
+					if metadata.UnencryptedCommentRegex != "" {
+						matched, _ := regexp.Match(metadata.UnencryptedCommentRegex, []byte(c.Value))
+						if matched {
+							branch = slices.Delete(branch, position-1, position)
+						}
+					} else if metadata.EncryptedCommentRegex != "" {
+						matched, _ := regexp.Match(metadata.EncryptedCommentRegex, []byte(c.Value))
+						if matched {
+							branch = slices.Delete(branch, position-1, position)
+						}
+					}
+				}
+			}
 		} else {
 			v, err := unset(branch[position], path[1:], metadata)
 			if err != nil {
