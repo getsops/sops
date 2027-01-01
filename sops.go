@@ -41,6 +41,7 @@ import (
 	"crypto/rand"
 	"crypto/sha512"
 	"fmt"
+	"math"
 	"reflect"
 	"regexp"
 	"slices"
@@ -159,6 +160,20 @@ func equals(oneBranch interface{}, otherBranch interface{}) bool {
 			return false
 		}
 		return oneBranch.Value == otherBranch.Value
+	case float64:
+		otherBranch, ok := otherBranch.(float64)
+		if !ok {
+			return false
+		}
+		// This makes sure that NaN == NaN and that +0.0 != -0.0.
+		return math.Float64bits(oneBranch) == math.Float64bits(otherBranch)
+	case time.Time:
+		otherBranch, ok := otherBranch.(time.Time)
+		if !ok {
+			return false
+		}
+		// Using == does not correctly compare times with non-hour zone offsets
+		return oneBranch.Equal(otherBranch)
 	default:
 		// Unexpected type
 		return oneBranch == otherBranch

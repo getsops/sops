@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"math"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1868,4 +1870,161 @@ func TestKeyServicesContextPropagation(t *testing.T) {
 		assert.NotEmpty(t, key)
 		assert.Equal(t, ctxValue, client.encryptCtx.Value(ctxKey{}))
 	})
+}
+
+func TestEquals(t *testing.T) {
+	loc := time.FixedZone("", 12300)  // offset divisible by 60
+	loc2 := time.FixedZone("", 12330) // offset not divisible by 60
+
+	parseTime := func(timeString string) time.Time {
+		result, err := time.Parse(time.RFC3339, timeString)
+		assert.NoError(t, err)
+		return result
+	}
+
+	tests := []struct {
+		name     string
+		first    interface{}
+		second   interface{}
+		expected bool
+	}{
+		{
+			name:     "boolean 1",
+			first:    true,
+			second:   true,
+			expected: true,
+		},
+		{
+			name:     "boolean 2",
+			first:    false,
+			second:   false,
+			expected: true,
+		},
+		{
+			name:     "boolean 3",
+			first:    true,
+			second:   false,
+			expected: false,
+		},
+		{
+			name:     "int 1",
+			first:    1,
+			second:   1,
+			expected: true,
+		},
+		{
+			name:     "int 2",
+			first:    0,
+			second:   0,
+			expected: true,
+		},
+		{
+			name:     "int 3",
+			first:    1,
+			second:   0,
+			expected: false,
+		},
+		{
+			name:     "float 1",
+			first:    1.0,
+			second:   1.0,
+			expected: true,
+		},
+		{
+			name:     "float 2",
+			first:    0.0,
+			second:   0.0,
+			expected: true,
+		},
+		{
+			name:     "float 3",
+			first:    1.0,
+			second:   0.0,
+			expected: false,
+		},
+		{
+			name:     "float 4 (+inf)",
+			first:    math.Inf(1),
+			second:   math.Inf(1),
+			expected: true,
+		},
+		{
+			name:     "float 5 (-inf)",
+			first:    math.Inf(-1),
+			second:   math.Inf(-1),
+			expected: true,
+		},
+		{
+			name:     "float 6 (nan)",
+			first:    math.NaN(),
+			second:   math.NaN(),
+			expected: true,
+		},
+		{
+			name:     "float 7 (negative zero)",
+			first:    math.Copysign(0.0, -1.0), // -0.0 produces a non-negative 0.0
+			second:   0.0,
+			expected: false,
+		},
+		{
+			name:     "string 1",
+			first:    "a",
+			second:   "a",
+			expected: true,
+		},
+		{
+			name:     "string 2",
+			first:    "",
+			second:   "",
+			expected: true,
+		},
+		{
+			name:     "string 3",
+			first:    "a",
+			second:   "",
+			expected: false,
+		},
+		{
+			name:     "time 1",
+			first:    time.Unix(1234567890, 0).UTC(),
+			second:   time.Unix(1234567890, 0).UTC(),
+			expected: true,
+		},
+		{
+			name:     "time 2",
+			first:    time.UnixMilli(1234567890).In(loc),
+			second:   time.UnixMilli(1234567890).In(loc),
+			expected: true,
+		},
+		{
+			name:     "time 3",
+			first:    time.UnixMilli(1234567890).In(loc2),
+			second:   time.UnixMilli(1234567890).In(loc2),
+			expected: true,
+		},
+		{
+			name:     "time 4",
+			first:    time.Unix(1234567890, 0).UTC(),
+			second:   time.UnixMilli(1234567890).In(loc),
+			expected: false,
+		},
+		{
+			name:     "time 5",
+			first:    parseTime("2025-01-02T03:04:05+05:00"),
+			second:   parseTime("2025-01-02T03:04:05+05:00"),
+			expected: true,
+		},
+		{
+			name:     "time 6",
+			first:    parseTime("2025-01-02T03:04:05+05:30"),
+			second:   parseTime("2025-01-02T03:04:05+05:30"),
+			expected: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.expected, equals(tt.first, tt.second))
+		})
+	}
 }
