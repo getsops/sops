@@ -24,11 +24,19 @@ var (
 
 // Enable turns on in-memory caching. Caching is disabled by default so
 // long-running library callers do not retain secrets unexpectedly.
+//
+// Callers must synchronize Enable, Disable, and Clear with concurrent
+// encryption/decryption operations; calling them while stream reads are in
+// flight may let those reads finish after the toggle or wipe.
 func Enable() {
 	cacheEnabled.Store(true)
 }
 
 // Disable turns off in-memory caching and clears any existing cached entries.
+//
+// Callers must synchronize Disable with concurrent encryption/decryption
+// operations so in-flight stream reads do not complete after caching is turned
+// off.
 func Disable() {
 	cacheEnabled.Store(false)
 	Clear()
@@ -60,6 +68,11 @@ func evictEntry(key any, entry *cacheEntry) {
 //
 // Library users who call Enable should call Clear (e.g. defer cache.Clear())
 // after completing decryption/encryption operations.
+//
+// Callers must synchronize Clear with concurrent encryption/decryption
+// operations: an in-flight read that observes a concurrent Clear may discard
+// its buffer and re-read the path (which can fail for single-use streams such
+// as FIFOs or process substitutions).
 func Clear() {
 	fileStreamCache.Range(func(key, value any) bool {
 		if entry, ok := value.(*cacheEntry); ok {
