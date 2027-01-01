@@ -176,13 +176,27 @@ prometheus-node-exporter:
 		`,
 				},
 				{
-					name: "comment 4",
+					name: "comment 5",
 					input: `# foo
 		---
 		key: value
 		`,
 				},
 		*/
+		{
+			name: "comment 6",
+			input: `# header
+
+a: 1
+`,
+			expectedBranches: &sops.TreeBranches{sops.TreeBranch{
+				sops.TreeItem{Key: sops.Comment{Value: " header"}},
+				sops.TreeItem{Key: "a", Value: 1},
+			}},
+			expectedOutput: ptr(`# header
+a: 1
+`),
+		},
 		{
 			name:             "empty",
 			input:            "",
@@ -368,6 +382,19 @@ rootunique:
   line 3: mapping key "hello" already defined at line 2`),
 		},
 		{
+			name: "duplicate attributes 2",
+			input: `
+foo: bar
+---
+hello: Sops config file
+hello: Duplicates are not ok
+rootunique:
+  key2: "value"
+  key2: "foo"
+`,
+			expectedError: ptr(`Error unmarshaling input YAML: mapping key "hello" already defined`),
+		},
+		{
 			name: "recursive aliases",
 			input: `
 foo: bar
@@ -403,6 +430,65 @@ i: &i [*h,*h,*h,*h,*h,*h,*h,*h,*h,*h]
 			name:          "invalid int tag in second document key",
 			input:         "a: 1\n---\n!!int badkey: value\n",
 			expectedError: ptr("Error unmarshaling input YAML: Error decoding YAML key: yaml: cannot decode !!str `badkey` as a !!int"),
+		},
+		{
+			name:          "non-scalar as key 1",
+			input:         "? [1]\n: foo\n",
+			expectedError: ptr("yaml: unmarshal errors:\n  line 1: cannot unmarshal !!seq into string"),
+		},
+		{
+			name:          "non-scalar as key 2",
+			input:         "? {a: b}\n: foo\n",
+			expectedError: ptr("yaml: unmarshal errors:\n  line 1: cannot unmarshal !!map into string"),
+		},
+		{
+			name:          "non-scalar as key 3",
+			input:         "foo: bar\n---\n? [1]\n: foo\n",
+			expectedError: ptr("Error unmarshaling input YAML: YAML keys that are not scalars are not supported"),
+		},
+		{
+			name:          "non-scalar as key 4",
+			input:         "foo: bar\n---\n? {a: b}\n: foo\n",
+			expectedError: ptr("Error unmarshaling input YAML: YAML keys that are not scalars are not supported"),
+		},
+		{
+			name:  "uint64 value 1",
+			input: "foo: 18446744073709551615\n", // 2^64 - 1
+			expectedBranches: &sops.TreeBranches{
+				sops.TreeBranch{
+					sops.TreeItem{Key: "foo", Value: 1.8446744073709552e+19},
+				},
+			},
+			expectedOutput: ptr("foo: 1.8446744073709552e+19\n"),
+		},
+		{
+			name:  "uint64 value 2",
+			input: "foo: 9223372036854775808\n", // 2^63
+			expectedBranches: &sops.TreeBranches{
+				sops.TreeBranch{
+					sops.TreeItem{Key: "foo", Value: 9.223372036854776e+18},
+				},
+			},
+			expectedOutput: ptr("foo: 9.223372036854776e+18\n"),
+		},
+		{
+			name:  "int64 value",
+			input: "foo: 9223372036854775807\n", // 2^63 - 1
+			expectedBranches: &sops.TreeBranches{
+				sops.TreeBranch{
+					sops.TreeItem{Key: "foo", Value: 9223372036854775807},
+				},
+			},
+		},
+		{
+			name: "merge key",
+			input: `
+bar: &bar
+  baz: bam
+foo:
+  <<: *bar
+`,
+			expectedError: ptr("Error unmarshaling input YAML: YAML merge keys are not supported by SOPS since comment handling with them is an open question"),
 		},
 	}
 

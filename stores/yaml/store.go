@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"strings"
+	"time"
 
 	"github.com/getsops/sops/v3"
 	"github.com/getsops/sops/v3/config"
@@ -75,6 +77,26 @@ func (store Store) appendCommentToMapWithInline(comment string, branch sops.Tree
 	return branch
 }
 
+func (store Store) parseScalar(node *yaml.Node, what string) (interface{}, error) {
+	var result interface{}
+	if err := node.Decode(&result); err != nil {
+		return nil, fmt.Errorf("Error decoding YAML %s: %w", what, err)
+	}
+	switch result := result.(type) {
+	case string, int, float64, bool, time.Time, nil:
+		return result, nil
+	case uint64:
+		if result <= math.MaxInt {
+			return int(result), nil
+		}
+		// SOPS only supports ints or floats, and since this value is too large for an
+		// int, convert it to float.
+		return float64(result), nil
+	default:
+		return result, fmt.Errorf("Parsed YAML scalar has unsupported type %T", result)
+	}
+}
+
 func (store Store) nodeToTreeValue(node *yaml.Node, commentsWereHandled bool, aliases *aliasChecker) (interface{}, error) {
 	err := aliases.value()
 	if err != nil {
@@ -107,11 +129,7 @@ func (store Store) nodeToTreeValue(node *yaml.Node, commentsWereHandled bool, al
 		branch := make(sops.TreeBranch, 0)
 		return store.appendYamlNodeToTreeBranch(node, branch, commentsWereHandled, aliases)
 	case yaml.ScalarNode:
-		var result interface{}
-		if err := node.Decode(&result); err != nil {
-			return nil, fmt.Errorf("Error decoding YAML value: %w", err)
-		}
-		return result, nil
+		return store.parseScalar(node, "value")
 	case yaml.AliasNode:
 		err = aliases.enter(node)
 		if err != nil {
@@ -134,6 +152,9 @@ func (store Store) appendYamlNodeToTreeBranch(node *yaml.Node, branch sops.TreeB
 	}
 	switch node.Kind {
 	case yaml.DocumentNode:
+		if len(node.Content) > 1 {
+			return nil, fmt.Errorf("Unexpected situation: found document node with %d children", len(node.Content))
+		}
 		for _, item := range node.Content {
 			branch, err = store.appendYamlNodeToTreeBranch(item, branch, false, aliases)
 			if err != nil {
@@ -143,6 +164,7 @@ func (store Store) appendYamlNodeToTreeBranch(node *yaml.Node, branch sops.TreeB
 	case yaml.SequenceNode:
 		return nil, fmt.Errorf("YAML documents that are sequences are not supported")
 	case yaml.MappingNode:
+		seenKeys := make(map[interface{}]bool)
 		for i := 0; i < len(node.Content); i += 2 {
 			// count the key
 			err = aliases.value()
@@ -159,14 +181,24 @@ func (store Store) appendYamlNodeToTreeBranch(node *yaml.Node, branch sops.TreeB
 				branch = store.appendCommentToMap(value.HeadComment, branch)
 				branch = store.appendInlineCommentToMap(value.LineComment, branch)
 			}
-			var keyValue interface{}
-			if err := key.Decode(&keyValue); err != nil {
-				return nil, fmt.Errorf("Error decoding YAML key: %w", err)
+			if key.Kind != yaml.ScalarNode {
+				return nil, fmt.Errorf("YAML keys that are not scalars are not supported")
+			}
+			keyValue, err := store.parseScalar(key, "key")
+			if err != nil {
+				return nil, err
 			}
 			valueTV, err := store.nodeToTreeValue(value, handleValueComments, aliases)
 			if err != nil {
 				return nil, err
 			}
+			if key.Kind == yaml.ScalarNode && key.Value == "<<" && key.ShortTag() == "!!merge" {
+				return nil, errors.New("YAML merge keys are not supported by SOPS since comment handling with them is an open question")
+			}
+			if _, ok := seenKeys[keyValue]; ok {
+				return nil, fmt.Errorf("mapping key %q already defined", keyValue)
+			}
+			seenKeys[keyValue] = true
 			branch = append(branch, sops.TreeItem{
 				Key:   keyValue,
 				Value: valueTV,
