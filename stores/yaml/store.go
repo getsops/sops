@@ -141,6 +141,45 @@ func (store Store) nodeToTreeValue(node *yaml.Node, commentsWereHandled bool, al
 	return nil, nil
 }
 
+func (store Store) mergeBranch(branch sops.TreeBranch, seenKeys map[interface{}]bool) (sops.TreeBranch, error) {
+	var result sops.TreeBranch
+	for _, item := range branch {
+		if _, ok := item.Key.(sops.Comment); ok {
+			result = append(result, item)
+			continue
+		}
+		if _, ok := seenKeys[item.Key]; ok {
+			continue
+		}
+		result = append(result, item)
+		seenKeys[item.Key] = true
+	}
+	return result, nil
+}
+
+func (store Store) merge(value interface{}, seenKeys map[interface{}]bool) (sops.TreeBranch, error) {
+	switch value := value.(type) {
+	case sops.TreeBranch:
+		return store.mergeBranch(value, seenKeys)
+	case []interface{}:
+		var branch sops.TreeBranch
+		for _, item := range value {
+			entry, ok := item.(sops.TreeBranch)
+			if !ok {
+				return nil, fmt.Errorf("map merge requires map or sequence of maps as the value, got %T in sequence", item)
+			}
+			br, err := store.mergeBranch(entry, seenKeys)
+			if err != nil {
+				return nil, err
+			}
+			branch = append(branch, br...)
+		}
+		return branch, nil
+	default:
+		return nil, fmt.Errorf("map merge requires map or sequence of maps as the value, got %T", value)
+	}
+}
+
 func (store Store) appendYamlNodeToTreeBranch(node *yaml.Node, branch sops.TreeBranch, commentsWereHandled bool, aliases *aliasChecker) (sops.TreeBranch, error) {
 	err := aliases.value()
 	if err != nil {
@@ -165,6 +204,8 @@ func (store Store) appendYamlNodeToTreeBranch(node *yaml.Node, branch sops.TreeB
 		return nil, fmt.Errorf("YAML documents that are sequences are not supported")
 	case yaml.MappingNode:
 		seenKeys := make(map[interface{}]bool)
+		var mergeValue *interface{}
+		var mergeIndex int
 		for i := 0; i < len(node.Content); i += 2 {
 			// count the key
 			err = aliases.value()
@@ -193,20 +234,32 @@ func (store Store) appendYamlNodeToTreeBranch(node *yaml.Node, branch sops.TreeB
 				return nil, err
 			}
 			if key.Kind == yaml.ScalarNode && key.Value == "<<" && key.ShortTag() == "!!merge" {
-				return nil, errors.New("YAML merge keys are not supported by SOPS since comment handling with them is an open question")
+				if mergeValue != nil {
+					return nil, errors.New("merge mapping key already defined")
+				}
+				mergeValue = &valueTV
+				mergeIndex = len(branch)
+			} else {
+				if _, ok := seenKeys[keyValue]; ok {
+					return nil, fmt.Errorf("mapping key %q already defined", keyValue)
+				}
+				seenKeys[keyValue] = true
+				branch = append(branch, sops.TreeItem{
+					Key:   keyValue,
+					Value: valueTV,
+				})
 			}
-			if _, ok := seenKeys[keyValue]; ok {
-				return nil, fmt.Errorf("mapping key %q already defined", keyValue)
-			}
-			seenKeys[keyValue] = true
-			branch = append(branch, sops.TreeItem{
-				Key:   keyValue,
-				Value: valueTV,
-			})
 			if handleValueComments {
 				branch = store.appendCommentToMap(value.FootComment, branch)
 			}
 			branch = store.appendCommentToMap(key.FootComment, branch)
+		}
+		if mergeValue != nil {
+			slice, err := store.merge(*mergeValue, seenKeys)
+			if err != nil {
+				return nil, err
+			}
+			branch = append(branch[:mergeIndex], append(slice, branch[mergeIndex:]...)...)
 		}
 	case yaml.ScalarNode:
 		// A empty document with a document start marker without comments results in null
