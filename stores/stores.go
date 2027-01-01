@@ -131,7 +131,6 @@ func metadataFromInternal(sopsMetadata sops.Metadata) metadata {
 	m.MessageAuthenticationCode = sopsMetadata.MessageAuthenticationCode
 	m.MACOnlyEncrypted = sopsMetadata.MACOnlyEncrypted
 	m.Version = sopsMetadata.Version
-	m.ShamirThreshold = sopsMetadata.ShamirThreshold
 	if len(sopsMetadata.KeyGroups) == 1 {
 		group := sopsMetadata.KeyGroups[0]
 		m.PGPKeys = pgpKeysFromGroup(group)
@@ -141,6 +140,7 @@ func metadataFromInternal(sopsMetadata sops.Metadata) metadata {
 		m.VaultKeys = vaultKeysFromGroup(group)
 		m.AzureKeyVaultKeys = azkvKeysFromGroup(group)
 		m.AgeKeys = ageKeysFromGroup(group)
+		m.ShamirThreshold = 0
 	} else {
 		for _, group := range sopsMetadata.KeyGroups {
 			m.KeyGroups = append(m.KeyGroups, keygroup{
@@ -153,6 +153,7 @@ func metadataFromInternal(sopsMetadata sops.Metadata) metadata {
 				AgeKeys:           ageKeysFromGroup(group),
 			})
 		}
+		m.ShamirThreshold = sopsMetadata.ShamirThreshold
 	}
 	return m
 }

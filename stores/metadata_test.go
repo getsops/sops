@@ -1012,8 +1012,9 @@ func TestSerializeMetadata(t *testing.T) {
 	tree := sops.Tree{
 		Branches: sops.TreeBranches{sops.TreeBranch{}},
 		Metadata: sops.Metadata{
-			LastModified: time.Unix(0, 0).UTC(),
-			Version:      "3.0.0",
+			LastModified:    time.Unix(0, 0).UTC(),
+			Version:         "3.0.0",
+			ShamirThreshold: 123,
 			KeyGroups: []sops.KeyGroup{
 				{
 					&kms.MasterKey{
@@ -1029,15 +1030,41 @@ func TestSerializeMetadata(t *testing.T) {
 	}
 	branches, err := SerializeMetadata(tree, MetadataOpts{Flatten: MetadataFlattenFull})
 	assert.Nil(t, err)
-	// Find the flattened context key and assert its value is the string "example-tenant", not a pointer address.
-	var contextValue interface{}
-	for _, item := range branches[0] {
-		if item.Key == "sops_kms__list_0__map_context__map_tenant" {
-			contextValue = item.Value
-			break
-		}
-	}
-	assert.Equal(t, "example-tenant", contextValue, "KMS encryption context value must be a string, not a pointer")
+	assert.Equal(t, sops.TreeBranch{
+		sops.TreeItem{
+			Key:   "sops_kms__list_0__map_arn",
+			Value: "arn:aws:kms:us-east-1:000000000000:key/00000000-0000-0000-0000-000000000000",
+		},
+		sops.TreeItem{
+			Key:   "sops_kms__list_0__map_aws_profile",
+			Value: "",
+		},
+		sops.TreeItem{
+			// The value here must be "example-tenant", not a pointer address.
+			Key:   "sops_kms__list_0__map_context__map_tenant",
+			Value: "example-tenant",
+		},
+		sops.TreeItem{
+			Key:   "sops_kms__list_0__map_created_at",
+			Value: "1970-01-01T00:00:00Z",
+		},
+		sops.TreeItem{
+			Key:   "sops_kms__list_0__map_enc",
+			Value: "",
+		},
+		sops.TreeItem{
+			Key:   "sops_lastmodified",
+			Value: "1970-01-01T00:00:00Z",
+		},
+		sops.TreeItem{
+			Key:   "sops_mac",
+			Value: "",
+		},
+		sops.TreeItem{
+			Key:   "sops_version",
+			Value: "3.0.0",
+		},
+	}, branches[0])
 }
 
 func TestGoToSopsNonStringMapKeyReturnsError(t *testing.T) {
