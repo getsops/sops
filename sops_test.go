@@ -20,6 +20,23 @@ import (
 	"google.golang.org/grpc"
 )
 
+func TestEmitAsMapNonStringKey(t *testing.T) {
+		tests := []struct {
+				name   string
+				branch TreeBranch
+		}{
+				{name: "int key", branch: TreeBranch{{Key: 1, Value: "value"}}},
+				{name: "bool key", branch: TreeBranch{{Key: true, Value: "value"}}},
+				{name: "nested int key", branch: TreeBranch{{Key: "nested", Value: TreeBranch{{Key: 1, Value: "value"}}}}},
+		}
+		for _, tt := range tests {
+				t.Run(tt.name, func(t *testing.T) {
+						_, err := tt.branch.EmitAsMap()
+						require.ErrorContains(t, err, "cannot emit non-string key")
+				})
+		}
+}
+
 type reverseCipher struct{}
 
 // reverse returns its argument string reversed rune-wise left to right.
