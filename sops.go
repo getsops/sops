@@ -1150,7 +1150,11 @@ func EmitAsMap(in TreeBranches) (map[string]interface{}, error) {
 			if err != nil {
 				return nil, err
 			}
-			data[item.Key.(string)] = val
+			key, ok := item.Key.(string)
+			if !ok {
+					return nil, fmt.Errorf("cannot emit non-string key %v of type %T as a map key", item.Key, item.Key)
+			}
+			data[key] = val
 		}
 	}
 
