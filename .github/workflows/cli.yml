@@ -20,9 +20,6 @@ jobs:
         os: [linux, darwin, windows]
         arch: [amd64, arm64]
         go-version: ['1.26', '1.27']
-        exclude:
-          - os: windows
-            arch: arm64
     env:
       VAULT_VERSION: "1.14.0"
       VAULT_TOKEN: "root"
@@ -57,10 +54,6 @@ jobs:
         if: matrix.os != 'windows'
         run: GOOS=${{ matrix.os }} GOARCH=${{ matrix.arch }} go build -o sops-${{ matrix.go-version }}-${{ matrix.os }}-${{ matrix.arch }}-${{ github.sha }} -v ./cmd/sops
 
-      - name: Build ${{ matrix.os }}
-        if: matrix.os == 'windows'
-        run: GOOS=${{ matrix.os }} go build -o sops-${{ matrix.go-version }}-${{ matrix.os }}-${{ github.sha }} -v ./cmd/sops
-
       - name: Import test GPG keys
         run: for i in 1 2 3 4 5; do gpg --import pgp/sops_functional_tests_key.asc && break || sleep 15; done
 
@@ -68,18 +61,10 @@ jobs:
         run: make test
 
       - name: Upload artifact for ${{ matrix.os }}
-        if: matrix.os != 'windows'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sops-${{ matrix.go-version }}-${{ matrix.os }}-${{ matrix.arch }}-${{ github.sha }}
           path: sops-${{ matrix.go-version }}-${{ matrix.os }}-${{ matrix.arch }}-${{ github.sha }}
-
-      - name: Upload artifact for ${{ matrix.os }}
-        if: matrix.os == 'windows'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: sops-${{ matrix.go-version }}-${{ matrix.os }}-${{ github.sha }}
-          path: sops-${{ matrix.go-version }}-${{ matrix.os }}-${{ github.sha }}
   test:
     name: Functional tests
     runs-on: ubuntu-latest
