@@ -108,7 +108,9 @@ func (store Store) nodeToTreeValue(node *yaml.Node, commentsWereHandled bool, al
 		return store.appendYamlNodeToTreeBranch(node, branch, commentsWereHandled, aliases)
 	case yaml.ScalarNode:
 		var result interface{}
-		node.Decode(&result)
+		if err := node.Decode(&result); err != nil {
+			return nil, fmt.Errorf("Error decoding YAML value: %w", err)
+		}
 		return result, nil
 	case yaml.AliasNode:
 		err = aliases.enter(node)
@@ -158,7 +160,9 @@ func (store Store) appendYamlNodeToTreeBranch(node *yaml.Node, branch sops.TreeB
 				branch = store.appendInlineCommentToMap(value.LineComment, branch)
 			}
 			var keyValue interface{}
-			key.Decode(&keyValue)
+			if err := key.Decode(&keyValue); err != nil {
+				return nil, fmt.Errorf("Error decoding YAML key: %w", err)
+			}
 			valueTV, err := store.nodeToTreeValue(value, handleValueComments, aliases)
 			if err != nil {
 				return nil, err
