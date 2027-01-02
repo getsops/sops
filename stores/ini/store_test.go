@@ -138,6 +138,39 @@ func TestEmptyValuesRoundTrip(t *testing.T) {
 	assert.Equal(t, branches, decoded)
 }
 
+func TestTrailingBackslashRoundTrip(t *testing.T) {
+	for _, value := range []string{
+		`C:\backup\`,
+		`\`,
+		`\\server\share\\`,
+		`"quoted"\`,
+		"`backtick`\\",
+		`a # b\`,
+		"first\\\nsecond\\",
+		"first\\\nsecond",
+	} {
+		t.Run(value, func(t *testing.T) {
+			branches := sops.TreeBranches{
+				sops.TreeBranch{
+					sops.TreeItem{Key: "DEFAULT", Value: sops.TreeBranch(nil)},
+					sops.TreeItem{
+						Key: "app",
+						Value: sops.TreeBranch{
+							sops.TreeItem{Key: "path", Value: value},
+							sops.TreeItem{Key: "password", Value: "secret"},
+						},
+					},
+				},
+			}
+			out, err := new(Store).EmitPlainFile(branches)
+			assert.Nil(t, err)
+			loaded, err := new(Store).LoadPlainFile(out)
+			assert.Nil(t, err)
+			assert.Equal(t, branches, loaded)
+		})
+	}
+}
+
 func TestEncodeSimpleIni(t *testing.T) {
 	branches := sops.TreeBranches{
 		sops.TreeBranch{
