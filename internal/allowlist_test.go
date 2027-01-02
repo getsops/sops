@@ -152,11 +152,15 @@ func TestAllowlistRejectsTraversalAndQuery(t *testing.T) {
 	assert.NoError(t, err)
 
 	// Valid subpaths remain allowed.
-	assert.True(t, al.Allows("https://vault.example.com/team-a"))
-	assert.True(t, al.Allows("https://vault.example.com/team-a/"))
-	assert.True(t, al.Allows("https://vault.example.com/team-a/sub"))
-	assert.True(t, al.Allows("https://myvault.vault.azure.net"))
-	assert.True(t, al.Allows("https://myvault.vault.azure.net/"))
+	for _, ok := range []string{
+		"https://vault.example.com/team-a",
+		"https://vault.example.com/team-a/",
+		"https://vault.example.com/team-a/sub",
+		"https://myvault.vault.azure.net",
+		"https://myvault.vault.azure.net/",
+	} {
+		assert.Truef(t, al.Allows(ok), "expected allowlist to allow %q", ok)
+	}
 
 	// Path traversal, encoded separators/dots, backslashes, and unexpected query/fragment are rejected.
 	for _, bad := range []string{
