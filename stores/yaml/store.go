@@ -154,7 +154,8 @@ func (store Store) appendYamlNodeToTreeBranch(node *yaml.Node, branch sops.TreeB
 			value := node.Content[i+1]
 			branch = store.appendCommentToMap(key.HeadComment, branch)
 			branch = store.appendCommentToMap(key.LineComment, branch)
-			handleValueComments := value.Kind == yaml.ScalarNode || value.Kind == yaml.AliasNode
+			// Empty maps and lists have no children that could hold the comments.
+			handleValueComments := len(value.Content) == 0
 			if handleValueComments {
 				branch = store.appendCommentToMap(value.HeadComment, branch)
 				branch = store.appendInlineCommentToMap(value.LineComment, branch)
@@ -242,6 +243,15 @@ func (store *Store) addCommentsLine(node *yaml.Node, comments []string) []string
 	return nil
 }
 
+// moveInlineComments makes inline comments of a non-empty map or list head
+// comments, since the YAML library would write them after the next key or value.
+func moveInlineComments(value *yaml.Node, head []string, inline []string) ([]string, []string) {
+	if len(value.Content) > 0 {
+		return append(head, inline...), nil
+	}
+	return head, inline
+}
+
 // scalarToNode converts a scalar value or a key to a YAML node.
 func scalarToNode(in interface{}) (*yaml.Node, error) {
 	if s, ok := in.(string); ok && strings.HasPrefix(s, "\t") && strings.Contains(s, "\n") {
@@ -294,14 +304,12 @@ func (store *Store) appendSequence(in []interface{}, sequence *yaml.Node) error 
 				headComments = append(headComments, comment.Value)
 			}
 		} else {
-			if beginning {
-				headComments = store.addCommentsHead(sequence, headComments)
-				beginning = false
-			}
+			beginning = false
 			itemNode, err := store.treeValueToNode(item)
 			if err != nil {
 				return err
 			}
+			headComments, inlineComments = moveInlineComments(itemNode, headComments, inlineComments)
 			headComments = store.addCommentsHead(itemNode, headComments)
 			inlineComments = store.addCommentsLine(itemNode, inlineComments)
 			sequence.Content = append(sequence.Content, itemNode)
@@ -330,19 +338,17 @@ func (store *Store) appendTreeBranch(branch sops.TreeBranch, mapping *yaml.Node)
 				headComments = append(headComments, comment.Value)
 			}
 		} else {
-			if beginning {
-				headComments = store.addCommentsHead(mapping, headComments)
-				beginning = false
-			}
+			beginning = false
 			keyNode, err := scalarToNode(item.Key)
 			if err != nil {
 				return err
 			}
-			headComments = store.addCommentsHead(keyNode, headComments)
 			valueNode, err := store.treeValueToNode(item.Value)
 			if err != nil {
 				return err
 			}
+			headComments, inlineComments = moveInlineComments(valueNode, headComments, inlineComments)
+			headComments = store.addCommentsHead(keyNode, headComments)
 			inlineComments = store.addCommentsLine(valueNode, inlineComments)
 			mapping.Content = append(mapping.Content, keyNode, valueNode)
 		}
