@@ -497,6 +497,13 @@ func Test_engineAndKeyFromPath(t *testing.T) {
 		assert.Equal(t, "keyName", key)
 	})
 
+	t.Run("engine path with a version", func(t *testing.T) {
+		enginePath, key, err := engineAndKeyFromPath("/v1/team/v2/transit/keys/keyName")
+		assert.NoError(t, err)
+		assert.Equal(t, "team/v2/transit", enginePath)
+		assert.Equal(t, "keyName", key)
+	})
+
 	t.Run("long (nested) path error", func(t *testing.T) {
 		_, _, err := engineAndKeyFromPath("/nested/v1/transit/keys/bar")
 		assert.Error(t, err)
