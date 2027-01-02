@@ -3,6 +3,7 @@ package internal
 
 import (
 	"fmt"
+	"net/url"
 	"strings"
 )
 
@@ -18,6 +19,28 @@ type AllowList struct {
 	uris []string
 }
 
+func hasUnsafeAllowlistSuffix(suffix string) bool {
+	if strings.ContainsAny(suffix, "?#") {
+		return true
+	}
+	if strings.Contains(suffix, "\\") {
+		return true
+	}
+	for _, seg := range strings.Split(suffix, "/") {
+		if seg == "" {
+			continue
+		}
+		decoded, err := url.PathUnescape(seg)
+		if err != nil {
+			return true
+		}
+		if decoded == "." || decoded == ".." || strings.ContainsAny(decoded, "/\\?#") {
+			return true
+		}
+	}
+	return false
+}
+
 func (al *AllowList) Allows(address string) bool {
 	if al.all {
 		return true
@@ -27,7 +50,11 @@ func (al *AllowList) Allows(address string) bool {
 	}
 	for _, uri := range al.uris {
 		if strings.HasPrefix(address, uri) {
-			return true
+			if strings.ContainsAny(uri, "?#") {
+				return true
+			}
+			suffix := strings.TrimPrefix(address, uri)
+			return !hasUnsafeAllowlistSuffix(suffix)
 		}
 	}
 	return false
