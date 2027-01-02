@@ -131,6 +131,8 @@ type DecryptTreeOpts struct {
 	Cipher sops.Cipher
 	// Whether to accept unencrypted comments.
 	AcceptUnencryptedComments bool
+	// Whether to omit the comment text from decryption warnings.
+	RedactCommentContents bool
 }
 
 // DecryptTree decrypts the tree passed in through the DecryptTreeOpts and additionally returns the decrypted data key
@@ -141,6 +143,7 @@ func DecryptTree(opts DecryptTreeOpts) (dataKey []byte, err error) {
 	}
 	options := &sops.DecryptOptions{
 		AcceptUnencryptedComments: opts.AcceptUnencryptedComments,
+		RedactCommentContents:     opts.RedactCommentContents,
 	}
 	computedMac, err := opts.Tree.DecryptWithOptions(dataKey, opts.Cipher, options)
 	if err != nil {

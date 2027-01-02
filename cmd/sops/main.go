@@ -636,6 +636,7 @@ func main() {
 				return nil
 			},
 		},
+		validateCommand(concatFlags(keyserviceFlags, acceptUnencryptedCommentsFlags)),
 		{
 			Name:      "filestatus",
 			Usage:     "check the status of the file, returning encryption status",

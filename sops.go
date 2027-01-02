@@ -682,6 +682,8 @@ func (tree Tree) Encrypt(key []byte, cipher Cipher) (string, error) {
 
 type DecryptOptions struct {
 	AcceptUnencryptedComments bool
+	// RedactCommentContents omits the comment text from decryption warnings.
+	RedactCommentContents bool
 }
 
 // Decrypt walks over the tree and decrypts all values with the provided cipher,
@@ -721,11 +723,14 @@ func (tree Tree) DecryptWithOptions(key []byte, cipher Cipher, options *DecryptO
 							return nil, fmt.Errorf("Found unexpected unencrypted comment in file. Error: %w", err)
 						}
 						// Assume the comment was not encrypted in the first place
-						log.WithField("comment", c.Value).
-							Warn("Found possibly unencrypted comment in file. " +
-								"This is to be expected if the file being " +
-								"decrypted was created with an older version of " +
-								"SOPS.")
+						entry := logrus.NewEntry(log)
+						if !options.RedactCommentContents {
+							entry = entry.WithField("comment", c.Value)
+						}
+						entry.Warn("Found possibly unencrypted comment in file. " +
+							"This is to be expected if the file being " +
+							"decrypted was created with an older version of " +
+							"SOPS.")
 						v = c
 					}
 				} else if inStr, inIsStr := in.(string); inIsStr {
