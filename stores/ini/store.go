@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/getsops/sops/v3"
@@ -34,9 +35,14 @@ func (store Store) encodeTree(branches sops.TreeBranches) ([]byte, error) {
 		PreserveEmptyShadowValues:  true,
 	})
 	iniFile.DeleteSection(ini.DefaultSection)
+	// Comments outside of sections that have not been written yet.
+	var comments []string
+	var lastSection *ini.Section
+	encrypted := slices.ContainsFunc(branches, stores.HasSopsTopLevelKey)
 	for _, branch := range branches {
 		for _, item := range branch {
-			if _, ok := item.Key.(sops.Comment); ok {
+			if comment, ok := item.Key.(sops.Comment); ok {
+				comments = append(comments, iniComment(comment.Value))
 				continue
 			}
 			sectionName, ok := item.Key.(string)
@@ -47,6 +53,7 @@ func (store Store) encodeTree(branches sops.TreeBranches) ([]byte, error) {
 			if err != nil {
 				return nil, fmt.Errorf("Error encoding section %s: %s", item.Key, err)
 			}
+			lastSection = section
 			itemTree, ok := item.Value.(sops.TreeBranch)
 			if !ok {
 				return nil, fmt.Errorf("Error encoding section: Section values should always be TreeBranches")
@@ -54,17 +61,24 @@ func (store Store) encodeTree(branches sops.TreeBranches) ([]byte, error) {
 
 			var lastItem *ini.Key
 			lastItemHasComment := false
+			// A comment above a section is read back as part of that section, which
+			// makes it impossible to decrypt. The metadata section is the exception.
+			if len(comments) > 0 && (!encrypted || item.Key == stores.SopsMetadataKey) {
+				section.Comment = strings.Join(comments, ini.LineBreak)
+				lastItemHasComment = true
+				comments = nil
+			}
 			for _, keyVal := range itemTree {
 				if comment, ok := keyVal.Key.(sops.Comment); ok {
 					if lastItem != nil {
 						if lastItemHasComment {
-							lastItem.Comment += "\n"
+							lastItem.Comment += ini.LineBreak
 						}
 						lastItem.Comment += iniComment(comment.Value)
 						lastItemHasComment = true
 					} else {
 						if lastItemHasComment {
-							section.Comment += "\n"
+							section.Comment += ini.LineBreak
 						}
 						section.Comment += iniComment(comment.Value)
 						lastItemHasComment = true
@@ -86,6 +100,9 @@ func (store Store) encodeTree(branches sops.TreeBranches) ([]byte, error) {
 				}
 			}
 		}
+	}
+	if lastSection != nil {
+		lastSection.TrailingComment = strings.Join(comments, ini.LineBreak)
 	}
 	var buffer bytes.Buffer
 	if _, err := iniFile.WriteTo(&buffer); err != nil {
@@ -131,6 +148,7 @@ func (store Store) treeBranchesFromIni(in []byte) (sops.TreeBranches, error) {
 		return nil, err
 	}
 	var branch sops.TreeBranch
+	trailingComment := ""
 	for _, section := range iniFile.Sections() {
 
 		item, err := store.treeItemFromSection(section)
@@ -138,41 +156,40 @@ func (store Store) treeBranchesFromIni(in []byte) (sops.TreeBranches, error) {
 			return sops.TreeBranches{branch}, err
 		}
 		branch = append(branch, item)
+		trailingComment = section.TrailingComment
 	}
-	return sops.TreeBranches{branch}, nil
+	return sops.TreeBranches{append(branch, store.commentItems(trailingComment)...)}, nil
+}
+
+// commentItems returns one item for every line of a comment.
+func (store Store) commentItems(comment string) sops.TreeBranch {
+	if comment == "" {
+		return nil
+	}
+	var items sops.TreeBranch
+	// ini.LineBreak depends on the operating system, not on the file.
+	for _, line := range strings.Split(strings.ReplaceAll(comment, "\r\n", "\n"), "\n") {
+		items = append(items, sops.TreeItem{
+			Key: sops.Comment{
+				Value: store.stripCommentChar(line),
+			},
+			Value: nil,
+		})
+	}
+	return items
 }
 
 func (store Store) treeItemFromSection(section *ini.Section) (sops.TreeItem, error) {
 	var sectionItem sops.TreeItem
 	sectionItem.Key = section.Name()
-	var items sops.TreeBranch
-
-	if section.Comment != "" {
-		for _, line := range strings.Split(section.Comment, ini.LineBreak) {
-			items = append(items, sops.TreeItem{
-				Key: sops.Comment{
-					Value: store.stripCommentChar(line),
-				},
-				Value: nil,
-			})
-		}
-	}
+	items := store.commentItems(section.Comment)
 
 	for _, key := range section.Keys() {
 		for _, value := range key.ValueWithShadows() {
 			item := sops.TreeItem{Key: key.Name(), Value: value}
 			items = append(items, item)
 		}
-		if key.Comment != "" {
-			for _, line := range strings.Split(key.Comment, ini.LineBreak) {
-				items = append(items, sops.TreeItem{
-					Key: sops.Comment{
-						Value: store.stripCommentChar(line),
-					},
-					Value: nil,
-				})
-			}
-		}
+		items = append(items, store.commentItems(key.Comment)...)
 	}
 	sectionItem.Value = items
 	return sectionItem, nil
@@ -184,6 +201,7 @@ func (store *Store) LoadEncryptedFile(in []byte) (sops.Tree, error) {
 	if err != nil {
 		return sops.Tree{}, err
 	}
+	comments := metadataSectionComments(branches[0])
 	branches, metadata, err := stores.ExtractMetadata(branches, stores.MetadataOpts{
 		Flatten:        stores.MetadataFlattenBelowTop,
 		EscapeNewlines: true,
@@ -191,10 +209,27 @@ func (store *Store) LoadEncryptedFile(in []byte) (sops.Tree, error) {
 	if err != nil {
 		return sops.Tree{}, err
 	}
+	branches[0] = append(branches[0], comments...)
 	return sops.Tree{
 		Branches: branches,
 		Metadata: metadata,
 	}, nil
+}
+
+// metadataSectionComments returns the comments directly above the metadata
+// section. They are the comments at the end of the plaintext file.
+func metadataSectionComments(branch sops.TreeBranch) sops.TreeBranch {
+	for _, item := range branch {
+		if item.Key == stores.SopsMetadataKey {
+			metadata, _ := item.Value.(sops.TreeBranch)
+			firstKey := slices.IndexFunc(metadata, func(item sops.TreeItem) bool {
+				_, isComment := item.Key.(sops.Comment)
+				return !isComment
+			})
+			return metadata[:max(firstKey, 0)]
+		}
+	}
+	return nil
 }
 
 // LoadPlainFile loads a plaintext INI file's bytes onto a sops.TreeBranches runtime object
