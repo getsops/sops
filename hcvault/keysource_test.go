@@ -20,7 +20,7 @@ import (
 var (
 	// testVaultVersion is the version (image tag) of the Vault server image
 	// used to test against.
-	testVaultVersion = "1.10.0"
+	testVaultVersion = "1.20.0"
 	// testVaultToken is the token of the Vault server.
 	testVaultToken = "secret"
 	// testEnginePath is the path to mount the Vault Transit on.
