@@ -8,48 +8,64 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-var PLAIN = []byte(`---
+func ptr[T any](v T) *T { return &v }
+
+func TestParseEmit(t *testing.T) {
+	tests := []struct {
+		name              string
+		input             string
+		config            *config.YAMLStoreConfig
+		expectedError     *string
+		expectedBranches  *sops.TreeBranches
+		expectedOutput    *string
+		expectedEmitError *string
+	}{
+		{
+			name: "simple test 1",
+			input: `---
 # comment 0
 key1: value
 key1_a: value
 # ^ comment 1
 ---
-key2: value2`)
-
-var PLAIN_0 = []byte(`# comment 0
+key2: value2`,
+			expectedBranches: &sops.TreeBranches{
+				sops.TreeBranch{
+					sops.TreeItem{
+						Key:   sops.Comment{Value: " comment 0"},
+						Value: nil,
+					},
+					sops.TreeItem{
+						Key:   "key1",
+						Value: "value",
+					},
+					sops.TreeItem{
+						Key:   "key1_a",
+						Value: "value",
+					},
+					sops.TreeItem{
+						Key:   sops.Comment{Value: " ^ comment 1"},
+						Value: nil,
+					},
+				},
+				sops.TreeBranch{
+					sops.TreeItem{
+						Key:   "key2",
+						Value: "value2",
+					},
+				},
+			},
+			expectedOutput: ptr(`# comment 0
 key1: value
 key1_a: value
 # ^ comment 1
-`)
-
-var BRANCHES = sops.TreeBranches{
-	sops.TreeBranch{
-		sops.TreeItem{
-			Key:   sops.Comment{Value: " comment 0"},
-			Value: nil,
+---
+key2: value2
+`),
 		},
-		sops.TreeItem{
-			Key:   "key1",
-			Value: "value",
-		},
-		sops.TreeItem{
-			Key:   "key1_a",
-			Value: "value",
-		},
-		sops.TreeItem{
-			Key:   sops.Comment{Value: " ^ comment 1"},
-			Value: nil,
-		},
-	},
-	sops.TreeBranch{
-		sops.TreeItem{
-			Key:   "key2",
-			Value: "value2",
-		},
-	},
-}
-
-var ALIASES = []byte(`---
+		{
+			name: "simple with aliases",
+			input: `---
 key1: &foo
   - foo
 key2: *foo
@@ -57,63 +73,79 @@ key3: &bar
   foo: bar
   baz: bam
 key4: *bar
-`)
-
-var ALIASES_BRANCHES = sops.TreeBranches{
-	sops.TreeBranch{
-		sops.TreeItem{
-			Key: "key1",
-			Value: []interface{}{
-				"foo",
-			},
-		},
-		sops.TreeItem{
-			Key: "key2",
-			Value: []interface{}{
-				"foo",
-			},
-		},
-		sops.TreeItem{
-			Key: "key3",
-			Value: sops.TreeBranch{
-				sops.TreeItem{
-					Key:   "foo",
-					Value: "bar",
+`,
+			expectedBranches: &sops.TreeBranches{
+				sops.TreeBranch{
+					sops.TreeItem{
+						Key: "key1",
+						Value: []interface{}{
+							"foo",
+						},
+					},
+					sops.TreeItem{
+						Key: "key2",
+						Value: []interface{}{
+							"foo",
+						},
+					},
+					sops.TreeItem{
+						Key: "key3",
+						Value: sops.TreeBranch{
+							sops.TreeItem{
+								Key:   "foo",
+								Value: "bar",
+							},
+							sops.TreeItem{
+								Key:   "baz",
+								Value: "bam",
+							},
+						},
+					},
+					sops.TreeItem{
+						Key: "key4",
+						Value: sops.TreeBranch{
+							sops.TreeItem{
+								Key:   "foo",
+								Value: "bar",
+							},
+							sops.TreeItem{
+								Key:   "baz",
+								Value: "bam",
+							},
+						},
+					},
 				},
-				sops.TreeItem{
-					Key:   "baz",
-					Value: "bam",
-				},
 			},
+			expectedOutput: ptr(`key1:
+    - foo
+key2:
+    - foo
+key3:
+    foo: bar
+    baz: bam
+key4:
+    foo: bar
+    baz: bam
+`),
 		},
-		sops.TreeItem{
-			Key: "key4",
-			Value: sops.TreeBranch{
-				sops.TreeItem{
-					Key:   "foo",
-					Value: "bar",
-				},
-				sops.TreeItem{
-					Key:   "baz",
-					Value: "bam",
-				},
-			},
-		},
-	},
-}
-
-var COMMENT_1 = []byte(`# test
+		{
+			name: "comment 1",
+			input: `# test
 a:
     b: null
     # foo
-`)
-
-var COMMENT_2 = []byte(`a:
+`,
+		},
+		{
+			name: "comment 2",
+			input: `a:
     # foo
     b: null
-`)
-
-var COMMENT_3_IN = []byte(`## Configuration for prometheus-node-exporter subchart
+`,
+		},
+		{
+			name: "comment 3",
+			input: `## Configuration for prometheus-node-exporter subchart
 ##
 prometheus-node-exporter:
   podLabels:
@@ -124,8 +156,8 @@ prometheus-node-exporter:
   extraArgs:
     - --collector.filesystem.ignored-mount-points=^/(dev|proc|sys|var/lib/docker/.+)($|/)
     - --collector.filesystem.ignored-fs-types=^(autofs|binfmt_misc|cgroup|configfs|debugfs|devpts|devtmpfs|fusectl|hugetlbfs|mqueue|overlay|proc|procfs|pstore|rpc_pipefs|securityfs|sysfs|tracefs)$
-`)
-var COMMENT_3_OUT = []byte(`## Configuration for prometheus-node-exporter subchart
+`,
+			expectedOutput: ptr(`## Configuration for prometheus-node-exporter subchart
 ##
 prometheus-node-exporter:
     podLabels:
@@ -135,84 +167,146 @@ prometheus-node-exporter:
     extraArgs:
         - --collector.filesystem.ignored-mount-points=^/(dev|proc|sys|var/lib/docker/.+)($|/)
         - --collector.filesystem.ignored-fs-types=^(autofs|binfmt_misc|cgroup|configfs|debugfs|devpts|devtmpfs|fusectl|hugetlbfs|mqueue|overlay|proc|procfs|pstore|rpc_pipefs|securityfs|sysfs|tracefs)$
-`)
-
-var COMMENT_4 = []byte(`# foo
-`)
-
-var COMMENT_5 = []byte(`# foo
----
-key: value
-`)
-
-// The following is a regression test for https://github.com/mozilla/sops/issues/865
-var COMMENT_6 = []byte(`a:
+`),
+		},
+		/* TODO: re-enable once https://github.com/go-yaml/yaml/pull/690 is merged
+				{
+					name: "comment 4",
+					input: `# foo
+		`,
+				},
+				{
+					name: "comment 4",
+					input: `# foo
+		---
+		key: value
+		`,
+				},
+		*/
+		{
+			name:             "empty",
+			input:            "",
+			expectedBranches: ptr[sops.TreeBranches](nil),
+		},
+		{
+			name:             "empty document with start",
+			input:            "---\n",
+			expectedBranches: &sops.TreeBranches{sops.TreeBranch{}},
+			// Would be great if we could get rid of the {} in the output; see https://github.com/go-yaml/yaml/pull/690
+			expectedOutput: ptr("{}\n"),
+		},
+		{
+			name:             "non-empty document with start",
+			input:            "---\na: b\n",
+			expectedBranches: &sops.TreeBranches{sops.TreeBranch{sops.TreeItem{Key: "a", Value: "b"}}},
+			expectedOutput:   ptr("a: b\n"),
+		},
+		{
+			name:             "empty map",
+			input:            "{}\n",
+			expectedBranches: &sops.TreeBranches{sops.TreeBranch{}},
+		},
+		{
+			name: "comment 6",
+			input: `a:
     - a
     # I no longer get duplicated
     - {}
-`)
-
-var COMMENT_6_BRANCHES = sops.TreeBranches{
-	sops.TreeBranch{
-		sops.TreeItem{
-			Key: "a",
-			Value: []interface{}{
-				"a",
-				sops.Comment{Value: " I no longer get duplicated"},
-				sops.TreeBranch{},
-			},
-		},
-	},
-}
-
-// The following is a regression test for https://github.com/mozilla/sops/issues/1068
-var COMMENT_7_IN = []byte(`a:
-    b:
-        c: d
-    # comment
-
-e:
-    - f
-`)
-
-var COMMENT_7_BRANCHES = sops.TreeBranches{
-	sops.TreeBranch{
-		sops.TreeItem{
-			Key: "a",
-			Value: sops.TreeBranch{
-				sops.TreeItem{
-					Key: "b",
-					Value: sops.TreeBranch{
-						sops.TreeItem{
-							Key:   "c",
-							Value: "d",
+`,
+			expectedBranches: &sops.TreeBranches{
+				sops.TreeBranch{
+					sops.TreeItem{
+						Key: "a",
+						Value: []interface{}{
+							"a",
+							sops.Comment{Value: " I no longer get duplicated"},
+							sops.TreeBranch{},
 						},
 					},
 				},
-				sops.TreeItem{
-					Key:   sops.Comment{Value: " comment"},
-					Value: nil,
+			},
+		},
+		{
+			// regression test for https://github.com/mozilla/sops/issues/1068
+			name: "comment 7",
+			input: `a:
+    b:
+        c: d
+    # comment
+
+e:
+    - f
+`,
+			expectedBranches: &sops.TreeBranches{
+				sops.TreeBranch{
+					sops.TreeItem{
+						Key: "a",
+						Value: sops.TreeBranch{
+							sops.TreeItem{
+								Key: "b",
+								Value: sops.TreeBranch{
+									sops.TreeItem{
+										Key:   "c",
+										Value: "d",
+									},
+								},
+							},
+							sops.TreeItem{
+								Key:   sops.Comment{Value: " comment"},
+								Value: nil,
+							},
+						},
+					},
+					sops.TreeItem{
+						Key: "e",
+						Value: []interface{}{
+							"f",
+						},
+					},
 				},
 			},
-		},
-		sops.TreeItem{
-			Key: "e",
-			Value: []interface{}{
-				"f",
-			},
-		},
-	},
-}
-
-var COMMENT_7_OUT = []byte(`a:
+			expectedOutput: ptr(`a:
     b:
         c: d
     # comment
 e:
     - f
-`)
-
-var INDENT_1_IN = []byte(`## Configuration for prometheus-node-exporter subchart
+`),
+		},
+		{
+			// Regression test for inline comment preservation through load/emit roundtrip.
+			// https://github.com/getsops/sops/issues/2130
+			name: "comment inline",
+			input: `key1: value1 # inline comment
+key2: value2
+# head comment
+key3: value3 # another inline
+`,
+		},
+		{
+			name: "comment inline sequence",
+			input: `items:
+    - value1 # inline on list item
+    - value2
+`,
+		},
+		{
+			name: "comment inline mixed",
+			input: `# heading
+key1: value1 # inline
+key2: value2
+`,
+		},
+		{
+			name: "comment inline nested",
+			input: `parent:
+    child1: value1 # nested inline
+    child2: value2
+`,
+		},
+		{
+			name: "indent 1",
+			input: `## Configuration for prometheus-node-exporter subchart
 ##
 prometheus-node-exporter:
   podLabels:
@@ -223,9 +317,11 @@ prometheus-node-exporter:
   extraArgs:
     - --collector.filesystem.ignored-mount-points=^/(dev|proc|sys|var/lib/docker/.+)($|/)
     - --collector.filesystem.ignored-fs-types=^(autofs|binfmt_misc|cgroup|configfs|debugfs|devpts|devtmpfs|fusectl|hugetlbfs|mqueue|overlay|proc|procfs|pstore|rpc_pipefs|securityfs|sysfs|tracefs)$
-`)
-
-var INDENT_1_OUT = []byte(`## Configuration for prometheus-node-exporter subchart
+`,
+			config: &config.YAMLStoreConfig{
+				Indent: 2,
+			},
+			expectedOutput: ptr(`## Configuration for prometheus-node-exporter subchart
 ##
 prometheus-node-exporter:
   podLabels:
@@ -235,7 +331,116 @@ prometheus-node-exporter:
   extraArgs:
     - --collector.filesystem.ignored-mount-points=^/(dev|proc|sys|var/lib/docker/.+)($|/)
     - --collector.filesystem.ignored-fs-types=^(autofs|binfmt_misc|cgroup|configfs|debugfs|devpts|devtmpfs|fusectl|hugetlbfs|mqueue|overlay|proc|procfs|pstore|rpc_pipefs|securityfs|sysfs|tracefs)$
-`)
+`),
+		},
+		{
+			name: "multiline string with leading tab",
+			input: `value: "\tfoo\n\tbar\n"
+list:
+    - "\tfoo\n\tbar\n"
+    - baz
+? "\tfoo\n\tbar\n"
+: key
+`,
+			expectedBranches: &sops.TreeBranches{
+				sops.TreeBranch{
+					sops.TreeItem{Key: "value", Value: "\tfoo\n\tbar\n"},
+					sops.TreeItem{Key: "list", Value: []interface{}{"\tfoo\n\tbar\n", "baz"}},
+					sops.TreeItem{Key: "\tfoo\n\tbar\n", Value: "key"},
+				},
+			},
+		},
+		{
+			// Duplicate keys are _not_ valid yaml.
+			//
+			// See https://yaml.org/spec/1.2.2/#mapping
+			// > The content of a mapping node is an unordered set of key/value node pairs,
+			// > with the restriction that each of the keys is unique.
+			name: "duplicate attributes",
+			input: `
+hello: Sops config file
+hello: Duplicates are not ok
+rootunique:
+  key2: "value"
+  key2: "foo"
+`,
+			expectedError: ptr(`yaml: unmarshal errors:
+  line 3: mapping key "hello" already defined at line 2`),
+		},
+		{
+			name: "recursive aliases",
+			input: `
+foo: bar
+---
+a: &a [*a]
+`,
+			expectedError: ptr(`Error unmarshaling input YAML: Anchor "a" value contains itself.`),
+		},
+		{
+			// https://en.wikipedia.org/wiki/Billion_laughs_attack#Variations
+			name: "billion laughs",
+			input: `
+foo: bar
+---
+a: &a ["lol","lol","lol","lol","lol","lol","lol","lol","lol","lol"]
+b: &b [*a,*a,*a,*a,*a,*a,*a,*a,*a,*a]
+c: &c [*b,*b,*b,*b,*b,*b,*b,*b,*b,*b]
+d: &d [*c,*c,*c,*c,*c,*c,*c,*c,*c,*c]
+e: &e [*d,*d,*d,*d,*d,*d,*d,*d,*d,*d]
+f: &f [*e,*e,*e,*e,*e,*e,*e,*e,*e,*e]
+g: &g [*f,*f,*f,*f,*f,*f,*f,*f,*f,*f]
+h: &h [*g,*g,*g,*g,*g,*g,*g,*g,*g,*g]
+i: &i [*h,*h,*h,*h,*h,*h,*h,*h,*h,*h]
+`,
+			expectedError: ptr("Error unmarshaling input YAML: Document contains excessive aliasing."),
+		},
+		{
+			name:          "invalid int tag in second document value",
+			input:         "a: 1\n---\nb: !!int notanint\n",
+			expectedError: ptr("Error unmarshaling input YAML: Error decoding YAML value: yaml: cannot decode !!str `notanint` as a !!int"),
+		},
+		{
+			name:          "invalid int tag in second document key",
+			input:         "a: 1\n---\n!!int badkey: value\n",
+			expectedError: ptr("Error unmarshaling input YAML: Error decoding YAML key: yaml: cannot decode !!str `badkey` as a !!int"),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store := &Store{}
+			branches, err := store.LoadPlainFile([]byte(tt.input))
+			if tt.expectedError != nil {
+				assert.Error(t, err)
+				assert.Equal(t, *tt.expectedError, err.Error())
+				return
+			}
+
+			assert.NoError(t, err)
+			if tt.expectedBranches != nil {
+				assert.Equal(t, *tt.expectedBranches, branches)
+			}
+
+			if tt.config != nil {
+				store = &Store{*tt.config}
+			}
+
+			bytes, err := store.EmitPlainFile(branches)
+			if tt.expectedEmitError != nil {
+				assert.Error(t, err)
+				assert.Equal(t, *tt.expectedEmitError, err.Error())
+				return
+			}
+
+			assert.NoError(t, err)
+			if tt.expectedOutput != nil {
+				assert.Equal(t, *tt.expectedOutput, string(bytes))
+			} else {
+				assert.Equal(t, tt.input, string(bytes))
+			}
+		})
+	}
+}
 
 func TestUnmarshalMetadataFromNonSOPSFile(t *testing.T) {
 	data := []byte(`hello: 2`)
@@ -243,229 +448,65 @@ func TestUnmarshalMetadataFromNonSOPSFile(t *testing.T) {
 	assert.Equal(t, sops.MetadataNotFound, err)
 }
 
-func TestLoadPlainFile(t *testing.T) {
-	branches, err := (&Store{}).LoadPlainFile(PLAIN)
-	assert.Nil(t, err)
-	assert.Equal(t, BRANCHES, branches)
-}
-
-func TestLoadAliasesPlainFile(t *testing.T) {
-	branches, err := (&Store{}).LoadPlainFile(ALIASES)
-	assert.Nil(t, err)
-	assert.Equal(t, ALIASES_BRANCHES, branches)
-}
-
-func TestComment1(t *testing.T) {
-	// First iteration: load and store
-	branches, err := (&Store{}).LoadPlainFile(COMMENT_1)
-	assert.Nil(t, err)
-	bytes, err := (&Store{}).EmitPlainFile(branches)
-	assert.Nil(t, err)
-	assert.Equal(t, string(COMMENT_1), string(bytes))
-	assert.Equal(t, COMMENT_1, bytes)
-}
-
-func TestComment2(t *testing.T) {
-	// First iteration: load and store
-	branches, err := (&Store{}).LoadPlainFile(COMMENT_2)
-	assert.Nil(t, err)
-	bytes, err := (&Store{}).EmitPlainFile(branches)
-	assert.Nil(t, err)
-	assert.Equal(t, string(COMMENT_2), string(bytes))
-	assert.Equal(t, COMMENT_2, bytes)
-}
-
-func TestComment3(t *testing.T) {
-	// First iteration: load and store
-	branches, err := (&Store{}).LoadPlainFile(COMMENT_3_IN)
-	assert.Nil(t, err)
-	bytes, err := (&Store{}).EmitPlainFile(branches)
-	assert.Nil(t, err)
-	assert.Equal(t, string(COMMENT_3_OUT), string(bytes))
-	assert.Equal(t, COMMENT_3_OUT, bytes)
-}
-
-/* TODO: re-enable once https://github.com/go-yaml/yaml/pull/690 is merged
-func TestComment4(t *testing.T) {
-	// First iteration: load and store
-	branches, err := (&Store{}).LoadPlainFile(COMMENT_4)
-	assert.Nil(t, err)
-	bytes, err := (&Store{}).EmitPlainFile(branches)
-	assert.Nil(t, err)
-	assert.Equal(t, string(COMMENT_4), string(bytes))
-	assert.Equal(t, COMMENT_4, bytes)
-}
-
-func TestComment5(t *testing.T) {
-	// First iteration: load and store
-	branches, err := (&Store{}).LoadPlainFile(COMMENT_5)
-	assert.Nil(t, err)
-	bytes, err := (&Store{}).EmitPlainFile(branches)
-	assert.Nil(t, err)
-	assert.Equal(t, string(COMMENT_5), string(bytes))
-	assert.Equal(t, COMMENT_5, bytes)
-}
-*/
-
-func TestEmpty(t *testing.T) {
-	// First iteration: load and store
-	branches, err := (&Store{}).LoadPlainFile([]byte(``))
-	assert.Nil(t, err)
-	assert.Equal(t, len(branches), 0)
-	bytes, err := (&Store{}).EmitPlainFile(branches)
-	assert.Nil(t, err)
-	assert.Equal(t, ``, string(bytes))
-}
-
-/* TODO: re-enable once https://github.com/go-yaml/yaml/pull/690 is merged
-func TestEmpty2(t *testing.T) {
-	// First iteration: load and store
-	branches, err := (&Store{}).LoadPlainFile([]byte(`---`))
-	assert.Nil(t, err)
-	assert.Equal(t, len(branches), 1)
-	assert.Equal(t, len(branches[0]), 0)
-	bytes, err := (&Store{}).EmitPlainFile(branches)
-	assert.Nil(t, err)
-	assert.Equal(t, ``, string(bytes))
-}
-*/
-
-func TestEmpty3(t *testing.T) {
-	branches, err := (&Store{}).LoadPlainFile([]byte("{}\n"))
-	assert.Nil(t, err)
-	assert.Equal(t, len(branches), 1)
-	bytes, err := (&Store{}).EmitPlainFile(branches)
-	assert.Nil(t, err)
-	assert.Equal(t, "{}\n", string(bytes))
-}
-
-func TestComment6(t *testing.T) {
-	branches, err := (&Store{}).LoadPlainFile(COMMENT_6)
-	assert.Nil(t, err)
-	assert.Equal(t, COMMENT_6_BRANCHES, branches)
-	bytes, err := (&Store{}).EmitPlainFile(branches)
-	assert.Nil(t, err)
-	assert.Equal(t, string(COMMENT_6), string(bytes))
-	assert.Equal(t, COMMENT_6, bytes)
-}
-
 func TestEmitValue(t *testing.T) {
-	// First iteration: load and store
-	bytes, err := (&Store{}).EmitValue(BRANCHES[0])
-	assert.Nil(t, err)
-	assert.Equal(t, string(PLAIN_0), string(bytes))
-	assert.Equal(t, PLAIN_0, bytes)
-}
-
-func TestComment7(t *testing.T) {
-	branches, err := (&Store{}).LoadPlainFile(COMMENT_7_IN)
-	assert.Nil(t, err)
-	assert.Equal(t, COMMENT_7_BRANCHES, branches)
-	bytes, err := (&Store{}).EmitPlainFile(branches)
-	assert.Nil(t, err)
-	assert.Equal(t, string(COMMENT_7_OUT), string(bytes))
-	assert.Equal(t, COMMENT_7_OUT, bytes)
-}
-
-// Regression test for inline comment preservation through load/emit roundtrip.
-// https://github.com/getsops/sops/issues/2130
-var COMMENT_INLINE = []byte(`key1: value1 # inline comment
-key2: value2
-# head comment
-key3: value3 # another inline
-`)
-
-func TestCommentInline(t *testing.T) {
-	branches, err := (&Store{}).LoadPlainFile(COMMENT_INLINE)
-	assert.Nil(t, err)
-	bytes, err := (&Store{}).EmitPlainFile(branches)
-	assert.Nil(t, err)
-	assert.Equal(t, string(COMMENT_INLINE), string(bytes))
-	assert.Equal(t, COMMENT_INLINE, bytes)
-}
-
-var COMMENT_INLINE_SEQ = []byte(`items:
-    - value1 # inline on list item
-    - value2
-`)
-
-func TestCommentInlineSequence(t *testing.T) {
-	branches, err := (&Store{}).LoadPlainFile(COMMENT_INLINE_SEQ)
-	assert.Nil(t, err)
-	bytes, err := (&Store{}).EmitPlainFile(branches)
-	assert.Nil(t, err)
-	assert.Equal(t, string(COMMENT_INLINE_SEQ), string(bytes))
-	assert.Equal(t, COMMENT_INLINE_SEQ, bytes)
-}
-
-var COMMENT_INLINE_MIXED = []byte(`# heading
-key1: value1 # inline
-key2: value2
-`)
-
-func TestCommentInlineMixed(t *testing.T) {
-	branches, err := (&Store{}).LoadPlainFile(COMMENT_INLINE_MIXED)
-	assert.Nil(t, err)
-	bytes, err := (&Store{}).EmitPlainFile(branches)
-	assert.Nil(t, err)
-	assert.Equal(t, string(COMMENT_INLINE_MIXED), string(bytes))
-	assert.Equal(t, COMMENT_INLINE_MIXED, bytes)
-}
-
-var COMMENT_INLINE_NESTED = []byte(`parent:
-    child1: value1 # nested inline
-    child2: value2
-`)
-
-func TestCommentInlineNested(t *testing.T) {
-	branches, err := (&Store{}).LoadPlainFile(COMMENT_INLINE_NESTED)
-	assert.Nil(t, err)
-	bytes, err := (&Store{}).EmitPlainFile(branches)
-	assert.Nil(t, err)
-	assert.Equal(t, string(COMMENT_INLINE_NESTED), string(bytes))
-	assert.Equal(t, COMMENT_INLINE_NESTED, bytes)
-}
-
-func TestIndent1(t *testing.T) {
-	// First iteration: load and store
-	branches, err := (&Store{}).LoadPlainFile(INDENT_1_IN)
-	assert.Nil(t, err)
-	bytes, err := (&Store{
-		config: config.YAMLStoreConfig{
-			Indent: 2,
+	tests := []struct {
+		name           string
+		input          interface{}
+		config         *config.YAMLStoreConfig
+		expectedOutput string
+		expectedError  *string
+	}{
+		{
+			name: "tree branch",
+			input: sops.TreeBranch{
+				sops.TreeItem{
+					Key:   sops.Comment{Value: " comment 0"},
+					Value: nil,
+				},
+				sops.TreeItem{
+					Key:   "key1",
+					Value: "value",
+				},
+				sops.TreeItem{
+					Key:   "key1_a",
+					Value: "value",
+				},
+				sops.TreeItem{
+					Key:   sops.Comment{Value: " ^ comment 1"},
+					Value: nil,
+				},
+			},
+			expectedOutput: `# comment 0
+key1: value
+key1_a: value
+# ^ comment 1
+`,
 		},
-	}).EmitPlainFile(branches)
-	assert.Nil(t, err)
-	assert.Equal(t, string(INDENT_1_OUT), string(bytes))
-	assert.Equal(t, INDENT_1_OUT, bytes)
-}
-
-func TestMultilineStringWithLeadingTab(t *testing.T) {
-	value := "\tfoo\n\tbar\n"
-	branches := sops.TreeBranches{
-		sops.TreeBranch{
-			sops.TreeItem{Key: "value", Value: value},
-			sops.TreeItem{Key: "list", Value: []interface{}{value, "baz"}},
-			sops.TreeItem{Key: value, Value: "key"},
+		{
+			name:           "multiline string with leading tab",
+			input:          "\tfoo\n\tbar\n",
+			expectedOutput: "\"\\tfoo\\n\\tbar\\n\"\n",
 		},
 	}
-	expected := `value: "\tfoo\n\tbar\n"
-list:
-    - "\tfoo\n\tbar\n"
-    - baz
-? "\tfoo\n\tbar\n"
-: key
-`
-	bytes, err := (&Store{}).EmitPlainFile(branches)
-	assert.Nil(t, err)
-	assert.Equal(t, expected, string(bytes))
-	result, err := (&Store{}).LoadPlainFile(bytes)
-	assert.Nil(t, err)
-	assert.Equal(t, branches, result)
 
-	bytes, err = (&Store{}).EmitValue(value)
-	assert.Nil(t, err)
-	assert.Equal(t, "\"\\tfoo\\n\\tbar\\n\"\n", string(bytes))
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store := &Store{}
+			if tt.config != nil {
+				store = &Store{*tt.config}
+			}
+
+			bytes, err := store.EmitValue(tt.input)
+			if tt.expectedError != nil {
+				assert.Error(t, err)
+				assert.Equal(t, *tt.expectedError, err.Error())
+				return
+			}
+
+			assert.NoError(t, err)
+			assert.Equal(t, tt.expectedOutput, string(bytes))
+		})
+	}
 }
 
 func TestHasSopsTopLevelKey(t *testing.T) {
@@ -483,58 +524,4 @@ func TestHasSopsTopLevelKey(t *testing.T) {
 		},
 	})
 	assert.Equal(t, ok, false)
-}
-
-func TestDuplicateAttributes(t *testing.T) {
-	// Duplicate keys are _not_ valid yaml.
-	//
-	// See https://yaml.org/spec/1.2.2/#mapping
-	// > The content of a mapping node is an unordered set of key/value node pairs,
-	// > with the restriction that each of the keys is unique.
-	//
-	data := `
-hello: Sops config file
-hello: Duplicates are not ok
-rootunique:
-  key2: "value"
-  key2: "foo"
-`
-	s := new(Store)
-	_, err := s.LoadPlainFile([]byte(data))
-	assert.NotNil(t, err)
-	assert.Equal(t, `yaml: unmarshal errors:
-  line 3: mapping key "hello" already defined at line 2`, err.Error())
-}
-
-func TestRecursiveAliases(t *testing.T) {
-	data := `
-foo: bar
----
-a: &a [*a]
-`
-	s := new(Store)
-	_, err := s.LoadPlainFile([]byte(data))
-	assert.NotNil(t, err)
-	assert.Equal(t, `Error unmarshaling input YAML: Anchor "a" value contains itself.`, err.Error())
-}
-
-func TestBillionLaughs(t *testing.T) {
-	// https://en.wikipedia.org/wiki/Billion_laughs_attack#Variations
-	data := `
-foo: bar
----
-a: &a ["lol","lol","lol","lol","lol","lol","lol","lol","lol","lol"]
-b: &b [*a,*a,*a,*a,*a,*a,*a,*a,*a,*a]
-c: &c [*b,*b,*b,*b,*b,*b,*b,*b,*b,*b]
-d: &d [*c,*c,*c,*c,*c,*c,*c,*c,*c,*c]
-e: &e [*d,*d,*d,*d,*d,*d,*d,*d,*d,*d]
-f: &f [*e,*e,*e,*e,*e,*e,*e,*e,*e,*e]
-g: &g [*f,*f,*f,*f,*f,*f,*f,*f,*f,*f]
-h: &h [*g,*g,*g,*g,*g,*g,*g,*g,*g,*g]
-i: &i [*h,*h,*h,*h,*h,*h,*h,*h,*h,*h]
-`
-	s := new(Store)
-	_, err := s.LoadPlainFile([]byte(data))
-	assert.NotNil(t, err)
-	assert.Equal(t, "Error unmarshaling input YAML: Document contains excessive aliasing.", err.Error())
 }

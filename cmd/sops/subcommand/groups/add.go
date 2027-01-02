@@ -16,7 +16,7 @@ type AddOpts struct {
 	InputStore      sops.Store
 	OutputStore     sops.Store
 	Group           sops.KeyGroup
-	GroupThreshold  int
+	ShamirThreshold int
 	InPlace         bool
 	KeyServices     []keyservice.KeyServiceClient
 	DecryptionOrder []string
@@ -35,8 +35,8 @@ func Add(opts AddOpts) error {
 	}
 	tree.Metadata.KeyGroups = append(tree.Metadata.KeyGroups, opts.Group)
 
-	if opts.GroupThreshold != 0 {
-		tree.Metadata.ShamirThreshold = opts.GroupThreshold
+	if opts.ShamirThreshold != 0 {
+		tree.Metadata.ShamirThreshold = opts.ShamirThreshold
 	}
 	errs := tree.Metadata.UpdateMasterKeysWithKeyServices(dataKey, opts.KeyServices)
 	if len(errs) > 0 {

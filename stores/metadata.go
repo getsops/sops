@@ -34,6 +34,9 @@ type MetadataOpts struct {
 	// is already expected to take care of them. This is mainly needed for
 	// backwards compatibility with the INI store.
 	EscapeNewlines bool
+	// If set to true, metadata is only added to the first branch, and not
+	// to every branch.
+	EmitOnlyOnce bool
 }
 
 // SopsPrefix is the prefix for all metadata entry keys.
@@ -219,8 +222,16 @@ func goToSops(value interface{}) (interface{}, error) {
 		keys := val.MapKeys()
 		sortedKeys := make([]mapKey, len(keys))
 		for idx, key := range keys {
+			keyName, ok := key.Interface().(string)
+			if !ok {
+				// This function is only used on the output of mapstructure decoding a metadata
+				// object, so only string keys can ever appear. If this error ever happens, likely
+				// the code was used for something else or the metadata structure was changed
+				// to violate this assumption.
+				return nil, fmt.Errorf("cannot serialize map with non-string key %q", key.Interface())
+			}
 			sortedKeys[idx] = mapKey{
-				Name: key.Interface().(string),
+				Name: keyName,
 				Key:  key,
 			}
 		}
@@ -300,26 +311,28 @@ func SerializeMetadata(data sops.Tree, opts MetadataOpts) (sops.TreeBranches, er
 		}
 	}
 	var result sops.TreeBranches
-	for _, branch := range data.Branches {
-		newBranch := make(sops.TreeBranch, 0, len(branch)+len(md))
-		for _, item := range branch {
-			if key, ok := item.Key.(string); ok {
-				if opts.Flatten == MetadataFlattenFull {
-					if strings.HasPrefix(key, SopsPrefix) {
-						return nil, fmt.Errorf("Found key %q in encrypted data, which starts with the reserved key prefix %q for SOPS metadata", key, SopsPrefix)
-					}
-				} else {
-					if key == SopsMetadataKey {
-						return nil, fmt.Errorf("Found key %q in encrypted data, which is a reserved key used for SOPS metadata", key)
+	for index, branch := range data.Branches {
+		if index == 0 || !opts.EmitOnlyOnce {
+			newBranch := make(sops.TreeBranch, 0, len(branch)+len(md))
+			for _, item := range branch {
+				if key, ok := item.Key.(string); ok {
+					if opts.Flatten == MetadataFlattenFull {
+						if strings.HasPrefix(key, SopsPrefix) {
+							return nil, fmt.Errorf("Found key %q in encrypted data, which starts with the reserved key prefix %q for SOPS metadata", key, SopsPrefix)
+						}
+					} else {
+						if key == SopsMetadataKey {
+							return nil, fmt.Errorf("Found key %q in encrypted data, which is a reserved key used for SOPS metadata", key)
+						}
 					}
 				}
+				newBranch = append(newBranch, item)
 			}
-			newBranch = append(newBranch, item)
+			newBranch = append(newBranch, md...)
+			result = append(result, newBranch)
+		} else {
+			result = append(result, branch)
 		}
-		for _, item := range md {
-			newBranch = append(newBranch, item)
-		}
-		result = append(result, newBranch)
 	}
 	return result, nil
 }

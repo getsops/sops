@@ -152,3 +152,15 @@ func TestExecWithFileFilename(t *testing.T) {
 		}
 	}
 }
+
+func TestGetFileCreatesOwnerOnlyNamedFile(t *testing.T) {
+	dir := t.TempDir()
+	f, err := GetFile(dir, "secret.yaml")
+	require.NoError(t, err)
+	defer func() { _ = f.Close() }()
+
+	info, err := f.Stat()
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0600), info.Mode().Perm())
+	assert.Equal(t, filepath.Join(dir, "secret.yaml"), f.Name())
+}

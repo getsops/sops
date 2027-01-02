@@ -182,6 +182,13 @@ func TestMasterKey_createCloudKMSService_withOauthToken(t *testing.T) {
 }
 
 func TestMasterKey_createCloudKMSService_withoutCredentials(t *testing.T) {
+	// Neutralize ambient Application Default Credentials
+	t.Setenv(SopsGoogleCredentialsEnv, "")
+	t.Setenv(SopsGoogleCredentialsOAuthTokenEnv, "")
+	t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", "")
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("APPDATA", t.TempDir())
+
 	masterKey := MasterKey{
 		ResourceID: testResourceID,
 	}

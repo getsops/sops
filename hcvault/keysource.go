@@ -1,12 +1,10 @@
 package hcvault
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -19,6 +17,7 @@ import (
 	"github.com/mitchellh/go-homedir"
 	"github.com/sirupsen/logrus"
 
+	"github.com/getsops/sops/v3/cache"
 	"github.com/getsops/sops/v3/internal"
 	"github.com/getsops/sops/v3/logging"
 )
@@ -304,6 +303,10 @@ func getSegmentRE() *regexp.Regexp {
 	return regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 }
 
+func isValidSegment(segment string, segmentRE *regexp.Regexp) bool {
+	return segment != "." && segment != ".." && segmentRE.Match([]byte(segment))
+}
+
 // validate checks whether VaultAddress, EnginePath, and KeyName can be used.
 func (key *MasterKey) validate() error {
 	// Check allowlist
@@ -318,14 +321,14 @@ func (key *MasterKey) validate() error {
 	segmentRE := getSegmentRE()
 
 	// Check KeyName
-	if !segmentRE.Match([]byte(key.KeyName)) {
+	if !isValidSegment(key.KeyName, segmentRE) {
 		return fmt.Errorf("Invalid Vault key name: %q", key.KeyName)
 	}
 
 	// Check EnginePath
 	parts := strings.Split(key.EnginePath, "/")
 	for _, part := range parts {
-		if !segmentRE.Match([]byte(part)) {
+		if !isValidSegment(part, segmentRE) {
 			return fmt.Errorf("Invalid Vault engine path: %q", key.EnginePath)
 		}
 	}
@@ -428,20 +431,14 @@ func userVaultToken() (string, error) {
 	}
 	tokenPath := filepath.Join(homePath, defaultTokenFile)
 
-	f, err := os.Open(tokenPath)
+	b, err := cache.ReadFile(tokenPath)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return "", nil
 		}
 		return "", err
 	}
-	defer f.Close()
-
-	buf := bytes.NewBuffer(nil)
-	if _, err := io.Copy(buf, f); err != nil {
-		return "", err
-	}
-	return strings.TrimSpace(buf.String()), nil
+	return strings.TrimSpace(string(b)), nil
 }
 
 // engineAndKeyFromPath returns the engine path and key name from the full
@@ -466,7 +463,7 @@ func engineAndKeyFromPath(fullPath string) (enginePath, keyName string, err erro
 
 	segmentRE := getSegmentRE()
 	for _, dir := range dirs {
-		if !segmentRE.Match([]byte(dir)) {
+		if !isValidSegment(dir, segmentRE) {
 			err = fmt.Errorf("Invalid Vault path: %q", fullPath)
 			return
 		}

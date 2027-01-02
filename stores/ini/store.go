@@ -44,7 +44,11 @@ func (store Store) encodeTree(branches sops.TreeBranches) ([]byte, error) {
 			if _, ok := item.Key.(sops.Comment); ok {
 				continue
 			}
-			section, err := iniFile.NewSection(item.Key.(string))
+			sectionName, ok := item.Key.(string)
+			if !ok {
+				return nil, fmt.Errorf("cannot use non-string section names in INI files; offending key %q", item.Key)
+			}
+			section, err := iniFile.NewSection(sectionName)
 			if err != nil {
 				return nil, fmt.Errorf("Error encoding section %s: %s", item.Key, err)
 			}
@@ -72,6 +76,8 @@ func (store Store) encodeTree(branches sops.TreeBranches) ([]byte, error) {
 					}
 				} else if keyVal.Value == nil {
 					return nil, fmt.Errorf("cannot use null values in INI file; offending key %s", keyVal.Key)
+				} else if stores.IsComplexValue(keyVal.Value) {
+					return nil, fmt.Errorf("cannot use complex value in INI file; offending key %s", keyVal.Key)
 				} else {
 					key, ok := keyVal.Key.(string)
 					if !ok {
@@ -91,7 +97,9 @@ func (store Store) encodeTree(branches sops.TreeBranches) ([]byte, error) {
 		}
 	}
 	var buffer bytes.Buffer
-	iniFile.WriteTo(&buffer)
+	if _, err := iniFile.WriteTo(&buffer); err != nil {
+		return nil, fmt.Errorf("Error writing INI file: %w", err)
+	}
 	return bytes.ReplaceAll(buffer.Bytes(), []byte(quoteMarker), nil), nil
 }
 
@@ -213,6 +221,7 @@ func (store *Store) EmitEncryptedFile(in sops.Tree) ([]byte, error) {
 	branches, err := stores.SerializeMetadata(in, stores.MetadataOpts{
 		Flatten:        stores.MetadataFlattenBelowTop,
 		EscapeNewlines: true,
+		EmitOnlyOnce:   true,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("Error marshaling metadata: %s", err)

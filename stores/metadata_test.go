@@ -766,7 +766,7 @@ func TestExtractMetadata(t *testing.T) {
 	assert.Nil(t, branches)
 	assert.Equal(t, sops.Metadata{}, metadata)
 
-	branches, metadata, err = ExtractMetadata([]sops.TreeBranch{minimal2}, MetadataOpts{Flatten: MetadataFlattenNone})
+	_, metadata, err = ExtractMetadata([]sops.TreeBranch{minimal2}, MetadataOpts{Flatten: MetadataFlattenNone})
 	assert.Nil(t, err)
 	assert.Equal(t, sops.Metadata{
 		LastModified:      time.Unix(1742725230, 0).UTC(),
@@ -782,13 +782,13 @@ func TestExtractMetadata(t *testing.T) {
 		},
 	}, metadata)
 
-	branches, metadata, err = ExtractMetadata([]sops.TreeBranch{multiple}, MetadataOpts{Flatten: MetadataFlattenNone})
+	_, metadata, err = ExtractMetadata([]sops.TreeBranch{multiple}, MetadataOpts{Flatten: MetadataFlattenNone})
 	assert.NotNil(t, err)
 	assert.Equal(t, "Cannot use more than one of encrypted_suffix, unencrypted_suffix, encrypted_regex, unencrypted_regex, encrypted_comment_regex, or unencrypted_comment_regex in the same file", err.Error())
 	assert.Nil(t, branches)
 	assert.Equal(t, sops.Metadata{}, metadata)
 
-	branches, metadata, err = ExtractMetadata([]sops.TreeBranch{single1}, MetadataOpts{Flatten: MetadataFlattenNone})
+	_, metadata, err = ExtractMetadata([]sops.TreeBranch{single1}, MetadataOpts{Flatten: MetadataFlattenNone})
 	assert.Nil(t, err)
 	assert.Equal(t, sops.Metadata{
 		LastModified:      time.Unix(1742725230, 0).UTC(),
@@ -804,7 +804,7 @@ func TestExtractMetadata(t *testing.T) {
 		},
 	}, metadata)
 
-	branches, metadata, err = ExtractMetadata([]sops.TreeBranch{single2}, MetadataOpts{Flatten: MetadataFlattenNone})
+	_, metadata, err = ExtractMetadata([]sops.TreeBranch{single2}, MetadataOpts{Flatten: MetadataFlattenNone})
 	assert.Nil(t, err)
 	assert.Equal(t, sops.Metadata{
 		LastModified:    time.Unix(1742725230, 0).UTC(),
@@ -820,7 +820,7 @@ func TestExtractMetadata(t *testing.T) {
 		},
 	}, metadata)
 
-	branches, metadata, err = ExtractMetadata([]sops.TreeBranch{single3}, MetadataOpts{Flatten: MetadataFlattenNone})
+	_, metadata, err = ExtractMetadata([]sops.TreeBranch{single3}, MetadataOpts{Flatten: MetadataFlattenNone})
 	assert.Nil(t, err)
 	assert.Equal(t, sops.Metadata{
 		LastModified:     time.Unix(1742725230, 0).UTC(),
@@ -836,7 +836,7 @@ func TestExtractMetadata(t *testing.T) {
 		},
 	}, metadata)
 
-	branches, metadata, err = ExtractMetadata([]sops.TreeBranch{single4}, MetadataOpts{Flatten: MetadataFlattenNone})
+	_, metadata, err = ExtractMetadata([]sops.TreeBranch{single4}, MetadataOpts{Flatten: MetadataFlattenNone})
 	assert.Nil(t, err)
 	assert.Equal(t, sops.Metadata{
 		LastModified:   time.Unix(1742725230, 0).UTC(),
@@ -852,7 +852,7 @@ func TestExtractMetadata(t *testing.T) {
 		},
 	}, metadata)
 
-	branches, metadata, err = ExtractMetadata([]sops.TreeBranch{single5}, MetadataOpts{Flatten: MetadataFlattenNone})
+	_, metadata, err = ExtractMetadata([]sops.TreeBranch{single5}, MetadataOpts{Flatten: MetadataFlattenNone})
 	assert.Nil(t, err)
 	assert.Equal(t, sops.Metadata{
 		LastModified:            time.Unix(1742725230, 0).UTC(),
@@ -868,7 +868,7 @@ func TestExtractMetadata(t *testing.T) {
 		},
 	}, metadata)
 
-	branches, metadata, err = ExtractMetadata([]sops.TreeBranch{single6}, MetadataOpts{Flatten: MetadataFlattenNone})
+	_, metadata, err = ExtractMetadata([]sops.TreeBranch{single6}, MetadataOpts{Flatten: MetadataFlattenNone})
 	assert.Nil(t, err)
 	assert.Equal(t, sops.Metadata{
 		LastModified:          time.Unix(1742725230, 0).UTC(),
@@ -884,7 +884,7 @@ func TestExtractMetadata(t *testing.T) {
 		},
 	}, metadata)
 
-	branches, metadata, err = ExtractMetadata([]sops.TreeBranch{everything1}, MetadataOpts{Flatten: MetadataFlattenNone})
+	_, metadata, err = ExtractMetadata([]sops.TreeBranch{everything1}, MetadataOpts{Flatten: MetadataFlattenNone})
 	assert.Nil(t, err)
 	bar := "bar"
 	assert.Equal(t, sops.Metadata{
@@ -945,7 +945,7 @@ func TestExtractMetadata(t *testing.T) {
 		},
 	}, metadata)
 
-	branches, metadata, err = ExtractMetadata([]sops.TreeBranch{everything2}, MetadataOpts{Flatten: MetadataFlattenNone})
+	_, metadata, err = ExtractMetadata([]sops.TreeBranch{everything2}, MetadataOpts{Flatten: MetadataFlattenNone})
 	assert.Nil(t, err)
 	assert.Equal(t, sops.Metadata{
 		ShamirThreshold:           2,
@@ -1038,4 +1038,9 @@ func TestSerializeMetadata(t *testing.T) {
 		}
 	}
 	assert.Equal(t, "example-tenant", contextValue, "KMS encryption context value must be a string, not a pointer")
+}
+
+func TestGoToSopsNonStringMapKeyReturnsError(t *testing.T) {
+	_, err := goToSops(map[int]string{1: "a"})
+	assert.ErrorContains(t, err, "non-string")
 }

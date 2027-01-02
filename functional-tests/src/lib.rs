@@ -230,6 +230,77 @@ bar: baz
     }
 
     #[test]
+    fn publish_recursive_skips_unmatched_files() {
+        let dir = TMP_DIR.path().join("publish_recursive");
+        std::fs::create_dir_all(&dir).expect("Unable to create temporary directory");
+        let matched_path = dir.join("test_encrypt_publish_vault.json");
+        std::fs::write(&matched_path, b"{\"foo\": 2}").expect("Error writing to temporary file");
+        // Walked before the matched file, so exit code 204 also shows the walk went on after it.
+        std::fs::write(dir.join("skipped.json"), b"{\"foo\": 2}")
+            .expect("Error writing to temporary file");
+        assert!(
+            Command::new(SOPS_BINARY_PATH)
+                .arg("encrypt")
+                .arg("-i")
+                .arg(&matched_path)
+                .output()
+                .expect("Error running sops")
+                .status
+                .success(),
+            "SOPS failed to encrypt a file"
+        );
+        let output = Command::new(SOPS_BINARY_PATH)
+            .arg("publish")
+            .arg("--yes")
+            .arg("--recursive")
+            .arg(&dir)
+            .output()
+            .expect("Error running sops");
+        assert_eq!(
+            output.status.code(),
+            Some(204),
+            "sops publish didn't report the skipped file"
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("skipped.json: no matching destination rule"),
+            "skipped file was not reported: {}",
+            stderr
+        );
+        assert!(
+            stderr.contains("skipped 1 of 2 files"),
+            "number of skipped files was not reported: {}",
+            stderr
+        );
+    }
+
+    #[test]
+    fn publish_recursive_reports_when_all_files_are_skipped() {
+        let dir = TMP_DIR.path().join("publish_recursive_all_skipped");
+        std::fs::create_dir_all(&dir).expect("Unable to create temporary directory");
+        std::fs::write(dir.join("skipped.json"), b"{\"foo\": 2}")
+            .expect("Error writing to temporary file");
+        let output = Command::new(SOPS_BINARY_PATH)
+            .arg("publish")
+            .arg("--yes")
+            .arg("--recursive")
+            .arg(&dir)
+            .output()
+            .expect("Error running sops");
+        assert_eq!(
+            output.status.code(),
+            Some(204),
+            "sops publish didn't report the skipped file"
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("skipped all files"),
+            "sops publish didn't report that nothing was published: {}",
+            stderr
+        );
+    }
+
+    #[test]
     #[ignore]
     fn encrypt_json_file_kms() {
         let kms_arn =
@@ -1118,6 +1189,115 @@ b: 2006-01-02T15:04:05+07:06
     }
 
     #[test]
+    fn replace_yaml_file_with_stdin() {
+        let file_path =
+            prepare_temp_file("test_replace_with_stdin.yaml", b"a: 1\nb: old\nc:\n- d\n");
+        assert!(
+            Command::new(SOPS_BINARY_PATH)
+                .arg("encrypt")
+                .arg("-i")
+                .arg(file_path.clone())
+                .output()
+                .expect("Error running sops")
+                .status
+                .success(),
+            "sops didn't exit successfully"
+        );
+        let before = std::fs::read_to_string(file_path.clone()).unwrap();
+
+        let replace = |plaintext: &[u8]| {
+            let process = Command::new(SOPS_BINARY_PATH)
+                .arg("replace")
+                .arg("--idempotent")
+                .arg("--stdin")
+                .arg(file_path.clone())
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .expect("Error running sops");
+            write_to_stdin(&process, plaintext);
+            let output = process.wait_with_output().expect("Failed to wait on sops");
+            println!(
+                "stdout: {}, stderr: {}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            output.status.success()
+        };
+
+        // Contents that are empty, invalid, or the same do not change the file
+        assert!(!replace(b""), "sops accepted empty contents");
+        assert!(!replace(b"a: ["), "sops accepted invalid contents");
+        assert!(replace(b"a: 1\nb: old\nc:\n- d\n"));
+        assert_eq!(before, std::fs::read_to_string(file_path.clone()).unwrap());
+
+        assert!(replace(b"a: 1\nb: new\nc:\n- d\n"));
+        let after = std::fs::read_to_string(file_path.clone()).unwrap();
+        let before: Value = serde_yaml::from_str(&before).unwrap();
+        let after: Value = serde_yaml::from_str(&after).unwrap();
+        assert_eq!(before["a"], after["a"]);
+        assert_ne!(before["b"], after["b"]);
+        assert_eq!(before["c"], after["c"]);
+
+        let output = Command::new(SOPS_BINARY_PATH)
+            .arg("decrypt")
+            .arg("--extract")
+            .arg("[\"b\"]")
+            .arg(file_path.clone())
+            .output()
+            .expect("Error running sops");
+        assert!(output.status.success(), "sops didn't exit successfully");
+        assert_eq!(output.stdout, b"new");
+    }
+
+    #[test]
+    fn replace_binary_file_with_file() {
+        let file_path = prepare_temp_file("test_replace_with_file.bin", b"old");
+        // The extension of the unencrypted file does not matter
+        let plaintext_path = prepare_temp_file("test_replace_with_file.json", b"new\x00\n");
+        assert!(
+            Command::new(SOPS_BINARY_PATH)
+                .arg("encrypt")
+                .arg("-i")
+                .arg(file_path.clone())
+                .output()
+                .expect("Error running sops")
+                .status
+                .success(),
+            "sops didn't exit successfully"
+        );
+
+        let replace = |arguments: &[&String]| {
+            let output = Command::new(SOPS_BINARY_PATH)
+                .arg("replace")
+                .args(arguments)
+                .output()
+                .expect("Error running sops");
+            println!(
+                "stdout: {}, stderr: {}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            output.status.success()
+        };
+        assert!(!replace(&[&file_path]), "sops accepted a missing argument");
+        assert!(
+            !replace(&[&file_path, &file_path]),
+            "sops accepted the encrypted file as the unencrypted file"
+        );
+        assert!(replace(&[&file_path, &plaintext_path]));
+
+        let output = Command::new(SOPS_BINARY_PATH)
+            .arg("decrypt")
+            .arg(file_path.clone())
+            .output()
+            .expect("Error running sops");
+        assert!(output.status.success(), "sops didn't exit successfully");
+        assert_eq!(output.stdout, b"new\x00\n");
+    }
+
+    #[test]
     fn decrypt_file_no_mac() {
         let file_path = prepare_temp_file(
             "test_decrypt_no_mac.yaml",
@@ -1500,6 +1680,42 @@ b: 2006-01-02T15:04:05+07:06
     }
 
     #[test]
+    fn key_commands_read_the_decryption_order() {
+        let file_path = prepare_temp_file("test_decryption_order.yaml", b"foo: bar\n");
+        assert!(
+            Command::new(SOPS_BINARY_PATH)
+                .arg("encrypt")
+                .arg("-i")
+                .arg(file_path.clone())
+                .output()
+                .expect("Error running sops")
+                .status
+                .success(),
+            "SOPS failed to encrypt a file"
+        );
+
+        for args in [
+            vec!["updatekeys", "--yes", &file_path],
+            vec!["groups", "add", "--file", &file_path],
+            vec!["groups", "delete", "--file", &file_path, "0"],
+        ] {
+            // A duplicate key type is an error, so this fails only if the order is read.
+            let output = Command::new(SOPS_BINARY_PATH)
+                .args(&args)
+                .env("SOPS_DECRYPTION_ORDER", "age,age")
+                .output()
+                .expect("Error running sops");
+            assert_eq!(
+                output.status.code(),
+                Some(112),
+                "sops {:?}, stderr: {}",
+                args,
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+    }
+
+    #[test]
     fn exec_env() {
         let file_path = prepare_temp_file(
             "test_exec_env.yaml",
@@ -1561,6 +1777,41 @@ echo -E "${bar}"
         );
         assert!(output.status.success(), "sops didn't exit successfully");
         assert_eq!(String::from_utf8_lossy(&output.stdout), "baz\nbam\n");
+    }
+
+    #[test]
+    fn exec_env_multiple_documents() {
+        let file_path = prepare_temp_file(
+            "test_exec_env_multiple_documents.yaml",
+            b"foo: bar\n---\nbar: baz\n",
+        );
+        assert!(
+            Command::new(SOPS_BINARY_PATH)
+                .arg("encrypt")
+                .arg("-i")
+                .arg(file_path.clone())
+                .output()
+                .expect("Error running sops")
+                .status
+                .success(),
+            "sops didn't exit successfully"
+        );
+        let output = Command::new(SOPS_BINARY_PATH)
+            .arg("exec-env")
+            .arg("--pristine")
+            .arg(file_path.clone())
+            .arg("echo \"foo=$foo bar=$bar\"")
+            .output()
+            .expect("Error running sops");
+        println!(
+            "stdout: {}, stderr: {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(output.status.success(), "sops didn't exit successfully");
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "foo=bar bar=\n");
+        assert!(String::from_utf8_lossy(&output.stderr)
+            .contains("exec-env only uses the first of the 2 documents."));
     }
 
     #[test]
@@ -2143,6 +2394,55 @@ bar: |-
                 && stderr.contains(": permission denied"),
             "Comment was not encrypted; stderr: {:?}",
             stderr
+        );
+    }
+
+    #[test]
+    fn test_ini_emit_once() {
+        let process = Command::new(SOPS_BINARY_PATH)
+            .arg("encrypt")
+            .arg("--filename-override")
+            .arg("test.yaml")
+            .arg("--output-type")
+            .arg("ini")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("Error running sops");
+        write_to_stdin(
+            &process,
+            b"sec1:
+  foo: bar
+---
+sec2:
+  baz: bam
+",
+        );
+        let output_enc = process.wait_with_output().expect("Failed to wait on sops");
+        assert!(output_enc.status.success(), "sops didn't exit successfully");
+
+        let process = Command::new(SOPS_BINARY_PATH)
+            .arg("decrypt")
+            .arg("--filename-override")
+            .arg("test.ini")
+            .arg("--output-type")
+            .arg("ini")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("Error running sops");
+        write_to_stdin(&process, &output_enc.stdout);
+        let output = process.wait_with_output().expect("Failed to wait on sops");
+        assert!(output.status.success(), "sops didn't exit successfully");
+        let dec_ini = &String::from_utf8_lossy(&output.stdout);
+        assert_eq!(
+            dec_ini,
+            "[sec1]
+foo = bar
+
+[sec2]
+baz = bam
+"
         );
     }
 }
