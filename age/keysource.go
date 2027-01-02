@@ -571,6 +571,9 @@ func parseIdentities(r io.Reader, allowMultipleKeysPerLine bool) (ParsedIdentiti
 				}
 				identities = append(identities, parsed)
 			}
+			if err := lineScanner.Err(); err != nil {
+				return nil, err
+			}
 		} else {
 			parsed, err := parseIdentity(line)
 			if err != nil {
