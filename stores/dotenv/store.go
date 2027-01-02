@@ -112,17 +112,23 @@ func (store *Store) EmitPlainFile(in sops.TreeBranches) ([]byte, error) {
 			return nil, fmt.Errorf("cannot use null values in dotenv file; offending key %s", item.Key)
 		} else {
 			// Such a key cannot be read back.
-			if key, ok := item.Key.(string); ok && (strings.HasPrefix(key, "#") || strings.ContainsAny(key, "=\r\n")) {
+			key, ok := item.Key.(string)
+			if !ok {
+				return nil, fmt.Errorf("cannot use non-string keys in dotenv file; offending key %v", item.Key)
+			}
+			if strings.HasPrefix(key, "#") || strings.ContainsAny(key, "=\r\n") {
 				return nil, fmt.Errorf("cannot use keys that start with '#' or contain '=' or line breaks in dotenv file; offending key %q", key)
 			}
 			value, ok := item.Value.(string)
 			if !ok {
 				value = stores.ValToString(item.Value)
-			} else {
-				value = strings.ReplaceAll(value, "\n", "\\n")
 			}
+			if strings.ContainsRune(value, '\r') {
+				return nil, fmt.Errorf("cannot use values containing carriage returns in dotenv file; offending key %q", key)
+			}
+			value = strings.ReplaceAll(value, "\n", "\\n")
 
-			line = fmt.Sprintf("%s=%s\n", item.Key, value)
+			line = fmt.Sprintf("%s=%s\n", key, value)
 		}
 		buffer.WriteString(line)
 	}
