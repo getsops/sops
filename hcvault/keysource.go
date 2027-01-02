@@ -48,6 +48,12 @@ func init() {
 	log = logging.NewLogger("VAULT_TRANSIT")
 }
 
+const (
+	// SopsVaultTokenFileEnv can be set as an environment variable pointing to a
+	// vault token file.
+	SopsVaultTokenFileEnv = "SOPS_VAULT_TOKEN_FILE"
+)
+
 var (
 	// log is the global logger for any Vault Transit MasterKey.
 	log *logrus.Logger
@@ -421,19 +427,32 @@ func vaultClient(address, token string, hc *http.Client) (*api.Client, error) {
 	return client, nil
 }
 
-// userVaultToken returns the token from `$HOME/.vault-token` if the file
-// exists. It returns an error if the file exists but cannot be read from.
-// If the file does not exist, it returns an empty string.
+// userVaultToken returns the token from the file specified by
+// SopsVaultTokenFileEnv if set, or from `$HOME/.vault-token` otherwise.
+// It returns an error if SopsVaultTokenFileEnv is set and the file does not
+// exist, or if the file cannot be read. If SopsVaultTokenFileEnv is unset and
+// `$HOME/.vault-token` does not exist, it returns an empty string.
 func userVaultToken() (string, error) {
-	homePath, err := homedir.Dir()
-	if err != nil {
-		return "", fmt.Errorf("error getting user's home directory: %w", err)
+	var tokenPath string
+	isEnvTokenSet := false
+
+	if tokenPathEnv, ok := os.LookupEnv(SopsVaultTokenFileEnv); ok && tokenPathEnv != "" {
+		tokenPath = tokenPathEnv
+		isEnvTokenSet = true
+	} else {
+		homePath, err := homedir.Dir()
+		if err != nil {
+			return "", fmt.Errorf("error getting user's home directory: %w", err)
+		}
+		tokenPath = filepath.Join(homePath, defaultTokenFile)
 	}
-	tokenPath := filepath.Join(homePath, defaultTokenFile)
 
 	b, err := cache.ReadFile(tokenPath)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
+			if isEnvTokenSet {
+				return "", fmt.Errorf("token file specified in %s does not exist: %w", SopsVaultTokenFileEnv, err)
+			}
 			return "", nil
 		}
 		return "", err
